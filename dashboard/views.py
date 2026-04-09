@@ -24,6 +24,13 @@ from .kobo_opener_service import (
     compute_kpis as kpis_openers,
     LABELS as LABELS_OPENER,
 )
+# Colonnes export Excel Opener (correspond aux clés de normalize_openers)
+OPENER_EXPORT_COLS = [
+    'num_marchand_pull', 'nom_structure_marchand', 'type_structure_marchand',
+    'profil_marchand', 'region', 'departement', 'adresse', 'cni_passeport',
+    'latitude_marchand', 'longitude_marchand', 'latitude_opener', 'longitude_opener',
+    'distance_m', 'duree_visite_min', 'date_suivi',
+]
 
 BLUE = '1B1464'
 YELL = 'FFC000'
@@ -104,18 +111,18 @@ def dashboard_opener(request):
     kpis        = kpis_openers(rows)
 
     context = {
-        'kpis':            kpis,
-        'nb_rows':         len(rows),
-        'region_labels_j': json.dumps(kpis['region_labels']),
-        'region_values_j': json.dumps(kpis['region_values']),
-        'statut_labels_j': json.dumps(list(kpis['statuts'].keys())),
-        'statut_values_j': json.dumps(list(kpis['statuts'].values())),
-        'type_labels_j':   json.dumps(list(kpis['types'].keys())),
-        'type_values_j':   json.dumps(list(kpis['types'].values())),
-        'mois_labels_j':   json.dumps(kpis['mois_labels']),
-        'mois_values_j':   json.dumps(kpis['mois_values']),
-        'opener_labels_j': json.dumps([o[0] for o in kpis['top_openers']]),
-        'opener_values_j': json.dumps([o[1] for o in kpis['top_openers']]),
+        'kpis':              kpis,
+        'nb_rows':           len(rows),
+        'region_labels_j':   json.dumps(kpis['region_labels']),
+        'region_values_j':   json.dumps(kpis['region_values']),
+        'type_labels_j':     json.dumps(list(kpis['types'].keys())),
+        'type_values_j':     json.dumps(list(kpis['types'].values())),
+        'profil_labels_j':   json.dumps(list(kpis['profils'].keys())),
+        'profil_values_j':   json.dumps(list(kpis['profils'].values())),
+        'mois_labels_j':     json.dumps(kpis['mois_labels']),
+        'mois_values_j':     json.dumps(kpis['mois_values']),
+        'marchand_labels_j': json.dumps([m[0] for m in kpis['top_marchands']]),
+        'marchand_values_j': json.dumps([m[1] for m in kpis['top_marchands']]),
     }
     return render(request, 'dashboard/dashboard_opener.html', context)
 
@@ -133,10 +140,9 @@ def export_opener_xlsx(request):
     """Exporte les données Opener en .xlsx."""
     submissions = fetch_openers()
     rows        = normalize_openers(submissions)
-    COLS = list(LABELS_OPENER.keys())
     return _build_xlsx(
-        rows, COLS, LABELS_OPENER,
-        title='Suivi Opener – Mixx by YAS',
+        rows, OPENER_EXPORT_COLS, LABELS_OPENER,
+        title='Suivi Création Marchand – Mixx by YAS',
         filename='suivi_opener_mixx.xlsx',
         sheet='Suivi Opener',
     )

@@ -1,9 +1,6 @@
 """
-Service KoBoToolbox — Formulaire 1 : Enregistrement Marchands
-Récupère et agrège les données du formulaire Marchands.
-
-NOTE : Si les noms de champs dans votre formulaire KoboToolbox diffèrent,
-ajustez le dictionnaire FIELD ci-dessous (ajoutez vos variantes de noms).
+Service KoBoToolbox — Formulaire 1 : FORMULAIRE DE DEMANDE CREATION MARCHAND
+Champs réels confirmés par introspection API le 2026-04-09.
 """
 import logging
 import requests
@@ -16,19 +13,36 @@ HEADERS = lambda: {
     'Accept': 'application/json',
 }
 
-# Mapping : clé simple → variantes de noms KoBoToolbox (groupe/champ ou champ seul)
-FIELD = {
-    'num_marchand_pull':       ['grp_info/num_marchand_pull',       'num_marchand_pull'],
-    'equipe':                  ['grp_info/equipe',                   'equipe'],
-    'num_opener':              ['grp_info/num_opener',               'num_opener'],
-    'nom_structure_marchand':  ['grp_info/nom_structure_marchand',   'nom_structure_marchand'],
-    'type_structure_marchand': ['grp_info/type_structure_marchand',  'type_structure_marchand'],
-    'profil_marchand':         ['grp_info/profil_marchand',          'profil_marchand'],
-    'region':                  ['grp_localisation/region',           'region'],
-    'departement':             ['grp_localisation/departement',      'departement'],
-    'adresse':                 ['grp_localisation/adresse',          'adresse'],
-    'cni_passeport':           ['grp_identification/cni_passeport',  'cni_passeport'],
-    'date_remontee_marchand':  ['grp_info/date_remontee_marchand',   'date_remontee_marchand'],
+# ── Décodage des listes de choix ─────────────────────────────
+EQUIPE_MAP = {
+    '1': 'Mixx',
+    '2': 'Top Image',
+}
+TYPE_STRUCTURE_MAP = {
+    '1': 'SUPER MARCHE',
+    '2': 'PHARMACIE',
+    '3': 'RESTAURANT',
+    '4': 'COMMERCE',
+}
+PROFIL_MAP = {
+    '1': 'ALLEGE',
+    '2': 'CLASSIQUE',
+}
+REGION_MAP = {
+    'dakar':        'Dakar',
+    'ziguinchor':   'Ziguinchor',
+    'diourbel':     'Diourbel',
+    'saint_louis':  'Saint-Louis',
+    'tambacounda':  'Tambacounda',
+    'kaolack':      'Kaolack',
+    'thies':        'Thiès',
+    'louga':        'Louga',
+    'fatick':       'Fatick',
+    'kolda':        'Kolda',
+    'matam':        'Matam',
+    'kaffrine':     'Kaffrine',
+    'kedougou':     'Kédougou',
+    'sedhiou':      'Sédhiou',
 }
 
 LABELS = {
@@ -48,64 +62,97 @@ LABELS = {
 }
 
 
-def _get(key, row):
-    for k in FIELD.get(key, [key]):
-        if k in row:
-            val = row[k]
-            return val if val is not None else ''
-    return ''
+def _decode_gps(sub):
+    """
+    Extrait lat/lng depuis le champ 'coordonnee_gps' (format : 'lat lng alt acc')
+    ou depuis '_geolocation' ([lat, lng]).
+    """
+    raw = sub.get('coordonnee_gps', '')
+    if raw:
+        parts = str(raw).split()
+        if len(parts) >= 2:
+            try:
+                return float(parts[0]), float(parts[1])
+            except (ValueError, TypeError):
+                pass
+    geo = sub.get('_geolocation')
+    if geo and len(geo) == 2:
+        try:
+            return float(geo[0]), float(geo[1])
+        except (TypeError, ValueError):
+            pass
+    return None, None
 
 
-def fetch_submissions(limit=10000):
+def fetch_submissions(limit=15000):
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_MARCHAND_ASSET_UID
-    url  = f"{base}/api/v2/assets/{uid}/data/?format=json&limit={limit}"
-
     if not settings.KOBO_API_TOKEN:
         logger.error("Marchand : KOBO_API_TOKEN vide.")
         return []
     if not uid:
         logger.error("Marchand : KOBO_MARCHAND_ASSET_UID vide.")
         return []
-    try:
-        resp = requests.get(url, headers=HEADERS(), timeout=30)
-        if resp.status_code == 401:
-            logger.error("Marchand : Token invalide (HTTP 401).")
-            return []
-        if resp.status_code == 404:
-            logger.error("Marchand : Formulaire introuvable (HTTP 404) — UID=%s.", uid)
-            return []
-        resp.raise_for_status()
-        results = resp.json().get('results', [])
-        logger.info("Marchand : %d soumissions récupérées.", len(results))
-        return results
-    except requests.exceptions.ConnectionError:
-        logger.error("Marchand : Impossible de joindre KoBoToolbox.")
-        return []
-    except Exception as e:
-        logger.error("Marchand : Erreur inattendue — %s", e)
-        return []
+
+    results = []
+    url = f"{base}/api/v2/assets/{uid}/data/?format=json&limit=1000"
+    while url:
+        try:
+            resp = requests.get(url, headers=HEADERS(), timeout=30)
+            if resp.status_code == 401:
+                logger.error("Marchand : Token invalide (HTTP 401).")
+                return []
+            if resp.status_code == 404:
+                logger.error("Marchand : UID introuvable (HTTP 404) — %s.", uid)
+                return []
+            resp.raise_for_status()
+            data = resp.json()
+            results.extend(data.get('results', []))
+            url = data.get('next')  # pagination automatique
+            if len(results) >= limit:
+                break
+        except requests.exceptions.ConnectionError:
+            logger.error("Marchand : Impossible de joindre KoBoToolbox.")
+            return results
+        except Exception as e:
+            logger.error("Marchand : Erreur — %s", e)
+            return results
+
+    logger.info("Marchand : %d soumissions récupérées.", len(results))
+    return results
 
 
 def normalize(submissions):
-    """Normalise les soumissions en liste de dicts plats."""
+    """Normalise les soumissions avec les vrais noms de champs."""
     rows = []
     for sub in submissions:
-        row = {key: _get(key, sub) for key in FIELD}
-        # GPS : priorité aux champs explicites, sinon _geolocation
-        lat = _get('latitude', sub) if 'latitude' in FIELD else ''
-        lng = _get('longitude', sub) if 'longitude' in FIELD else ''
-        if not lat or not lng:
-            geo = sub.get('_geolocation')
-            if geo and len(geo) == 2:
-                try:
-                    lat, lng = float(geo[0]), float(geo[1])
-                except (TypeError, ValueError):
-                    lat, lng = '', ''
-        row['latitude']  = lat
-        row['longitude'] = lng
-        row['_id']       = sub.get('_id', '')
-        row['_submission_time'] = sub.get('_submission_time', '')
+        lat, lng = _decode_gps(sub)
+
+        # Région : convertir le code en label lisible
+        region_raw = sub.get('filtre_regions', '') or ''
+        region = REGION_MAP.get(region_raw.lower(), region_raw.title() if region_raw else '')
+
+        # Département : même logique (le champ s'appelle 'fitre_departs' avec faute de frappe)
+        dept_raw = sub.get('fitre_departs', '') or ''
+        departement = dept_raw.replace('_', ' ').title() if dept_raw else ''
+
+        row = {
+            'num_marchand_pull':       str(sub.get('numero_marchand', '') or ''),
+            'equipe':                  EQUIPE_MAP.get(str(sub.get('equipes', '')), str(sub.get('equipes', '') or '')),
+            'num_opener':              str(sub.get('numero_opener', '') or ''),
+            'nom_structure_marchand':  str(sub.get('nom_structure', '') or ''),
+            'type_structure_marchand': TYPE_STRUCTURE_MAP.get(str(sub.get('type_structure', '')), str(sub.get('type_structure', '') or '')),
+            'profil_marchand':         PROFIL_MAP.get(str(sub.get('profil_marchand', '')), str(sub.get('profil_marchand', '') or '')),
+            'region':                  region,
+            'departement':             departement,
+            'adresse':                 str(sub.get('adresse', '') or ''),
+            'latitude':                lat if lat is not None else '',
+            'longitude':               lng if lng is not None else '',
+            'cni_passeport':           str(sub.get('numero_cni', '') or ''),
+            'date_remontee_marchand':  (sub.get('_submission_time', '') or '')[:10],
+            '_id':                     sub.get('_id', ''),
+            '_submission_time':        sub.get('_submission_time', ''),
+        }
         rows.append(row)
     return rows
 
@@ -125,29 +172,29 @@ def compute_kpis(rows):
     # Par région
     regions = {}
     for r in rows:
-        reg = (r.get('region') or 'Non renseigné').strip()
+        reg = r.get('region') or 'Non renseigné'
         regions[reg] = regions.get(reg, 0) + 1
     top_regions = sorted(regions.items(), key=lambda x: x[1], reverse=True)
 
     # Par type de structure
     types = {}
     for r in rows:
-        t = (r.get('type_structure_marchand') or 'Non renseigné').strip()
+        t = r.get('type_structure_marchand') or 'Non renseigné'
         types[t] = types.get(t, 0) + 1
 
     # Par profil
     profils = {}
     for r in rows:
-        p = (r.get('profil_marchand') or 'Non renseigné').strip()
+        p = r.get('profil_marchand') or 'Non renseigné'
         profils[p] = profils.get(p, 0) + 1
 
     # Par équipe
     equipes = {}
     for r in rows:
-        e = (r.get('equipe') or 'Non renseigné').strip()
+        e = r.get('equipe') or 'Non renseigné'
         equipes[e] = equipes.get(e, 0) + 1
 
-    # Évolution mensuelle (par date_remontee_marchand ou _submission_time)
+    # Évolution mensuelle
     mois_counts = {}
     for r in rows:
         d = (r.get('date_remontee_marchand') or r.get('_submission_time') or '')[:7]
@@ -156,20 +203,20 @@ def compute_kpis(rows):
     mois_sorted = sorted(mois_counts.items())
 
     return {
-        'total':         total,
-        'avec_gps':      avec_gps,
-        'sans_gps':      total - avec_gps,
-        'taux_gps':      round(avec_gps / total * 100, 1) if total else 0,
-        'nb_regions':    len(regions),
-        'nb_equipes':    len(equipes),
-        'top_regions':   top_regions[:10],
-        'types':         types,
-        'profils':       profils,
-        'equipes':       equipes,
-        'mois_labels':   [m[0] for m in mois_sorted],
-        'mois_values':   [m[1] for m in mois_sorted],
-        'region_labels': [r[0] for r in top_regions[:10]],
-        'region_values': [r[1] for r in top_regions[:10]],
+        'total':          total,
+        'avec_gps':       avec_gps,
+        'sans_gps':       total - avec_gps,
+        'taux_gps':       round(avec_gps / total * 100, 1) if total else 0,
+        'nb_regions':     len(regions),
+        'nb_equipes':     len(equipes),
+        'top_regions':    top_regions[:10],
+        'types':          types,
+        'profils':        profils,
+        'equipes':        equipes,
+        'mois_labels':    [m[0] for m in mois_sorted],
+        'mois_values':    [m[1] for m in mois_sorted],
+        'region_labels':  [r[0] for r in top_regions[:10]],
+        'region_values':  [r[1] for r in top_regions[:10]],
     }
 
 

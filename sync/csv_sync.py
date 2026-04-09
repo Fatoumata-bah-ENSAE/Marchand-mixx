@@ -1,7 +1,10 @@
 """
-Génère pull_marchand.csv depuis l'API KoBoToolbox (formulaire Marchands)
-et le téléverse dans les médias du formulaire Opener sur KoBoToolbox,
-afin que les enquêteurs obtiennent les données à jour via pulldata().
+Génère pull_marchand.csv depuis le Formulaire 1 (DEMANDE CREATION MARCHAND)
+et l'uploade dans les médias du Formulaire 2 sur KoBoToolbox.
+
+Structure CSV confirmée (séparateur ;) :
+num_marchand_pull;equipe;num_opener;nom_structure_marchand;type_structure_marchand;
+profil_marchand;region;departement;adresse;latitude;longitude;cni_passeport;date_remontee_marchand
 """
 import csv
 import io
@@ -19,21 +22,18 @@ CSV_COLUMNS = [
     'adresse', 'latitude', 'longitude', 'cni_passeport', 'date_remontee_marchand',
 ]
 
-# Mapping champs KoBoToolbox → colonnes CSV (plusieurs variantes possibles)
-FIELD_MAP = {
-    'num_marchand_pull':       ['grp_info/num_marchand_pull',    'num_marchand_pull'],
-    'equipe':                  ['grp_info/equipe',               'equipe'],
-    'num_opener':              ['grp_info/num_opener',           'num_opener'],
-    'nom_structure_marchand':  ['grp_info/nom_structure_marchand','nom_structure_marchand'],
-    'type_structure_marchand': ['grp_info/type_structure_marchand','type_structure_marchand'],
-    'profil_marchand':         ['grp_info/profil_marchand',      'profil_marchand'],
-    'region':                  ['grp_localisation/region',       'region'],
-    'departement':             ['grp_localisation/departement',  'departement'],
-    'adresse':                 ['grp_localisation/adresse',      'adresse'],
-    'latitude':                ['grp_localisation/latitude',     'latitude'],
-    'longitude':               ['grp_localisation/longitude',    'longitude'],
-    'cni_passeport':           ['grp_identification/cni_passeport','cni_passeport'],
-    'date_remontee_marchand':  ['grp_info/date_remontee_marchand','date_remontee_marchand'],
+# ── Décodage des listes de choix Form 1 ──────────────────────
+EQUIPE_MAP = {'1': 'Mixx', '2': 'Top Image'}
+TYPE_STRUCTURE_MAP = {
+    '1': 'SUPER MARCHE', '2': 'PHARMACIE',
+    '3': 'RESTAURANT',   '4': 'COMMERCE',
+}
+PROFIL_MAP = {'1': 'ALLEGE', '2': 'CLASSIQUE'}
+REGION_MAP = {
+    'dakar': 'Dakar', 'ziguinchor': 'Ziguinchor', 'diourbel': 'Diourbel',
+    'saint_louis': 'Saint-Louis', 'tambacounda': 'Tambacounda', 'kaolack': 'Kaolack',
+    'thies': 'Thiès', 'louga': 'Louga', 'fatick': 'Fatick', 'kolda': 'Kolda',
+    'matam': 'Matam', 'kaffrine': 'Kaffrine', 'kedougou': 'Kédougou', 'sedhiou': 'Sédhiou',
 }
 
 
@@ -44,58 +44,83 @@ def _headers():
     }
 
 
-def _get_field(key, row):
-    """Récupère une valeur en testant les variantes de noms de champ."""
-    for k in FIELD_MAP.get(key, [key]):
-        if k in row:
-            val = row[k]
-            return val if val is not None else ''
-    return ''
+def _decode_gps(sub):
+    """Extrait lat/lng depuis 'coordonnee_gps' (format : 'lat lng alt acc') ou '_geolocation'."""
+    raw = sub.get('coordonnee_gps', '')
+    if raw:
+        parts = str(raw).split()
+        if len(parts) >= 2:
+            try:
+                return float(parts[0]), float(parts[1])
+            except (ValueError, TypeError):
+                pass
+    geo = sub.get('_geolocation')
+    if geo and len(geo) == 2:
+        try:
+            return float(geo[0]), float(geo[1])
+        except (TypeError, ValueError):
+            pass
+    return None, None
 
 
-def fetch_marchand_rows(limit=10000):
-    """Récupère toutes les soumissions du formulaire Marchand."""
+def fetch_marchand_rows(limit=15000):
+    """Récupère toutes les soumissions du formulaire Marchand avec pagination."""
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_MARCHAND_ASSET_UID
     if not uid:
         logger.error("KOBO_MARCHAND_ASSET_UID non configuré.")
         return []
-    url = f"{base}/api/v2/assets/{uid}/data/?format=json&limit={limit}"
-    try:
-        resp = requests.get(url, headers=_headers(), timeout=30)
-        resp.raise_for_status()
-        results = resp.json().get('results', [])
-        logger.info("Marchand : %d soumissions récupérées.", len(results))
-        return results
-    except Exception as e:
-        logger.error("Erreur fetch Marchand : %s", e)
-        return []
+
+    results = []
+    url = f"{base}/api/v2/assets/{uid}/data/?format=json&limit=1000"
+    while url:
+        try:
+            resp = requests.get(url, headers=_headers(), timeout=30)
+            resp.raise_for_status()
+            data = resp.json()
+            results.extend(data.get('results', []))
+            url = data.get('next')
+            if len(results) >= limit:
+                break
+        except Exception as e:
+            logger.error("Erreur fetch Marchand : %s", e)
+            break
+
+    logger.info("Sync CSV : %d soumissions Marchand récupérées.", len(results))
+    return results
 
 
 def build_csv_content(submissions):
-    """Construit le contenu CSV (séparateur ;) depuis les soumissions."""
+    """Construit le contenu CSV avec les vrais noms de champs et décodage des codes."""
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=';', quoting=csv.QUOTE_MINIMAL)
     writer.writerow(CSV_COLUMNS)
 
     for sub in submissions:
-        # Coordonnées GPS : champ _geolocation ou champs séparés
-        lat = _get_field('latitude', sub)
-        lng = _get_field('longitude', sub)
-        if not lat or not lng:
-            geo = sub.get('_geolocation')
-            if geo and len(geo) == 2:
-                lat, lng = geo[0], geo[1]
+        lat, lng = _decode_gps(sub)
 
-        row = []
-        for col in CSV_COLUMNS:
-            if col == 'latitude':
-                row.append(lat if lat else '')
-            elif col == 'longitude':
-                row.append(lng if lng else '')
-            else:
-                row.append(_get_field(col, sub))
-        writer.writerow(row)
+        region_raw = sub.get('filtre_regions', '') or ''
+        region = REGION_MAP.get(region_raw.lower(), region_raw.title() if region_raw else '')
+
+        dept_raw = sub.get('fitre_departs', '') or ''
+        departement = dept_raw.replace('_', ' ').title() if dept_raw else ''
+
+        row = {
+            'num_marchand_pull':       str(sub.get('numero_marchand', '') or ''),
+            'equipe':                  EQUIPE_MAP.get(str(sub.get('equipes', '')), str(sub.get('equipes', '') or '')),
+            'num_opener':              str(sub.get('numero_opener', '') or ''),
+            'nom_structure_marchand':  str(sub.get('nom_structure', '') or ''),
+            'type_structure_marchand': TYPE_STRUCTURE_MAP.get(str(sub.get('type_structure', '')), str(sub.get('type_structure', '') or '')),
+            'profil_marchand':         PROFIL_MAP.get(str(sub.get('profil_marchand', '')), str(sub.get('profil_marchand', '') or '')),
+            'region':                  region,
+            'departement':             departement,
+            'adresse':                 str(sub.get('adresse', '') or ''),
+            'latitude':                str(lat) if lat is not None else '',
+            'longitude':               str(lng) if lng is not None else '',
+            'cni_passeport':           str(sub.get('numero_cni', '') or ''),
+            'date_remontee_marchand':  (sub.get('_submission_time', '') or '')[:10],
+        }
+        writer.writerow([row[col] for col in CSV_COLUMNS])
 
     return buf.getvalue()
 
@@ -106,13 +131,13 @@ def save_csv_locally(csv_content):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w', encoding='utf-8-sig', newline='') as f:
         f.write(csv_content)
-    logger.info("CSV sauvegardé : %s", path)
+    logger.info("CSV sauvegardé localement : %s", path)
 
 
 def upload_csv_to_kobo(csv_content):
     """
-    Téléverse pull_marchand.csv dans les médias du formulaire Opener
-    sur KoBoToolbox (remplace le fichier existant si présent).
+    Uploade pull_marchand.csv dans les médias du formulaire Opener sur KoBoToolbox.
+    Supprime l'ancien fichier avant d'uploader le nouveau.
     """
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_OPENER_ASSET_UID
@@ -121,33 +146,37 @@ def upload_csv_to_kobo(csv_content):
         return False
 
     files_url = f"{base}/api/v2/assets/{uid}/files/"
-    headers   = _headers()
+    hdrs = _headers()
 
-    # 1. Supprimer l'ancien fichier pull_marchand.csv s'il existe
+    # Supprimer l'ancien pull_marchand.csv
     try:
-        resp = requests.get(files_url, headers=headers, timeout=15)
+        resp = requests.get(files_url, headers=hdrs, timeout=15)
         if resp.ok:
             for item in resp.json().get('results', []):
                 fname = item.get('metadata', {}).get('filename', '')
                 if fname == 'pull_marchand.csv':
                     del_url = item.get('url', '')
                     if del_url:
-                        requests.delete(del_url, headers=headers, timeout=10)
+                        requests.delete(del_url, headers=hdrs, timeout=10)
                         logger.info("Ancien pull_marchand.csv supprimé de KoBoToolbox.")
     except Exception as e:
-        logger.warning("Impossible de lister/supprimer l'ancien fichier : %s", e)
+        logger.warning("Impossible de supprimer l'ancien fichier : %s", e)
 
-    # 2. Uploader le nouveau fichier
+    # Uploader le nouveau
     try:
         csv_bytes = csv_content.encode('utf-8-sig')
-        files  = {'content': ('pull_marchand.csv', csv_bytes, 'text/csv')}
-        data   = {'file_type': 'form_media', 'filename': 'pull_marchand.csv'}
-        resp   = requests.post(files_url, headers=headers, files=files, data=data, timeout=30)
+        files = {'content': ('pull_marchand.csv', csv_bytes, 'text/csv')}
+        data  = {
+            'file_type':   'form_media',
+            'filename':    'pull_marchand.csv',
+            'description': 'Données marchands pour pulldata() — généré automatiquement',
+        }
+        resp  = requests.post(files_url, headers=hdrs, files=files, data=data, timeout=60)
         if resp.status_code in (200, 201):
-            logger.info("pull_marchand.csv uploadé sur KoBoToolbox (Opener uid=%s).", uid)
+            logger.info("pull_marchand.csv uploadé sur KoBoToolbox (uid=%s).", uid)
             return True
         else:
-            logger.error("Échec upload KoBoToolbox : HTTP %s — %s", resp.status_code, resp.text[:200])
+            logger.error("Échec upload : HTTP %s — %s", resp.status_code, resp.text[:200])
             return False
     except Exception as e:
         logger.error("Erreur upload KoBoToolbox : %s", e)
@@ -156,12 +185,8 @@ def upload_csv_to_kobo(csv_content):
 
 def sync_pull_marchand_csv():
     """
-    Point d'entrée principal du scheduler.
-    1. Récupère les soumissions Marchand depuis Kobo
-    2. Génère le CSV
-    3. Sauvegarde localement
-    4. Téléverse sur KoboToolbox (formulaire Opener)
-    Retourne un dict avec le statut du sync.
+    Point d'entrée principal (appelé par le scheduler et le webhook).
+    1. Récupère les soumissions Marchand → 2. Génère CSV → 3. Sauvegarde local → 4. Upload Kobo
     """
     started = datetime.now()
     logger.info("=== Début sync pull_marchand.csv (%s) ===", started.strftime('%Y-%m-%d %H:%M:%S'))
@@ -181,9 +206,9 @@ def sync_pull_marchand_csv():
     logger.info("=== Sync terminé : %d marchands, upload=%s, durée=%.1fs ===", nb, uploaded, elapsed)
 
     return {
-        'status':   'success',
-        'records':  nb,
-        'uploaded': uploaded,
-        'elapsed':  round(elapsed, 1),
+        'status':    'success',
+        'records':   nb,
+        'uploaded':  uploaded,
+        'elapsed':   round(elapsed, 1),
         'timestamp': started.strftime('%Y-%m-%d %H:%M:%S'),
     }
