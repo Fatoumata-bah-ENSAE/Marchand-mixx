@@ -170,7 +170,7 @@ CACHES = {
     }
 }
 # Durée du cache en secondes (surchargeable via .env)
-KOBO_CACHE_TIMEOUT = config('KOBO_CACHE_TIMEOUT', default=30 * 60, cast=int)
+KOBO_CACHE_TIMEOUT = config('KOBO_CACHE_TIMEOUT', default=4 * 60 * 60, cast=int)  # 4h
 
 # ── APScheduler (sync automatique de secours toutes les N min) ─
 SCHEDULER_ENABLED          = config('SCHEDULER_ENABLED',          default=False, cast=bool)
