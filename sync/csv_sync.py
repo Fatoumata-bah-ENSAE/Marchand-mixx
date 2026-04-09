@@ -134,16 +134,16 @@ def save_csv_locally(csv_content):
     logger.info("CSV sauvegardé localement : %s", path)
 
 
-def upload_csv_to_kobo(csv_content):
+def upload_csv_to_kobo(csv_content, max_retries=3):
     """
-    Uploade pull_marchand.csv dans les médias du formulaire Opener sur KoBoToolbox.
+    Uploade pull_marchand.csv dans les médias du Formulaire 2 sur KoBoToolbox.
 
-    Ordre des opérations (critique) :
-      1. Récupérer l'URL de l'ancien fichier (sans le supprimer)
-      2. Uploader le nouveau fichier
-      3. Seulement si l'upload réussit → supprimer l'ancien
-    Ainsi, en cas d'échec de l'upload, l'ancien fichier reste intact.
+    Ordre :
+      1. Trouver et supprimer l'ancien fichier (KoboToolbox interdit les doublons)
+      2. POST le nouveau fichier — jusqu'à max_retries tentatives si HTTP 5xx
     """
+    import time
+
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_OPENER_ASSET_UID
     if not uid:
@@ -153,52 +153,60 @@ def upload_csv_to_kobo(csv_content):
     files_url = f"{base}/api/v2/assets/{uid}/files/"
     hdrs = _headers()
 
-    # ── Étape 1 : mémoriser l'URL de l'ancien fichier (NE PAS supprimer encore) ──
-    old_file_url = None
+    # ── Étape 1 : supprimer l'ancien fichier ─────────────────────────────────────
     try:
         resp = requests.get(files_url, headers=hdrs, timeout=15)
         if resp.ok:
             for item in resp.json().get('results', []):
-                fname = item.get('metadata', {}).get('filename', '')
-                if fname == 'pull_marchand.csv':
-                    old_file_url = item.get('url', '')
-                    logger.info("Ancien pull_marchand.csv trouvé : %s", old_file_url)
+                if item.get('metadata', {}).get('filename') == 'pull_marchand.csv':
+                    del_url = item.get('url', '')
+                    if del_url:
+                        dr = requests.delete(del_url, headers=hdrs, timeout=10)
+                        if dr.ok:
+                            logger.info("Ancien pull_marchand.csv supprimé.")
+                        else:
+                            logger.warning("Suppression : HTTP %s", dr.status_code)
                     break
     except Exception as e:
-        logger.warning("Impossible de lister les fichiers Kobo : %s", e)
+        logger.warning("Impossible de supprimer l'ancien fichier : %s", e)
 
-    # ── Étape 2 : uploader le nouveau fichier ────────────────────────────────────
-    upload_ok = False
-    try:
-        csv_bytes = csv_content.encode('utf-8-sig')
-        files = {'content': ('pull_marchand.csv', csv_bytes, 'text/csv')}
-        data  = {
-            'file_type':   'form_media',
-            'filename':    'pull_marchand.csv',
-            'description': 'Données marchands pour pulldata() — généré automatiquement',
-        }
-        resp = requests.post(files_url, headers=hdrs, files=files, data=data, timeout=60)
-        if resp.status_code in (200, 201):
-            logger.info("pull_marchand.csv uploadé avec succès (uid=%s).", uid)
-            upload_ok = True
-        else:
-            logger.error("Échec upload : HTTP %s — %s", resp.status_code, resp.text[:300])
-    except Exception as e:
-        logger.error("Erreur upload KoBoToolbox : %s", e)
+    # ── Étape 2 : uploader avec retry sur erreurs 5xx ────────────────────────────
+    csv_bytes = csv_content.encode('utf-8-sig')
 
-    # ── Étape 3 : supprimer l'ancien SEULEMENT si le nouvel upload a réussi ──────
-    if upload_ok and old_file_url:
+    for attempt in range(1, max_retries + 1):
         try:
-            del_resp = requests.delete(old_file_url, headers=hdrs, timeout=10)
-            if del_resp.ok:
-                logger.info("Ancien pull_marchand.csv supprimé de KoBoToolbox.")
-            else:
-                logger.warning("Suppression ancien fichier : HTTP %s (non bloquant).",
-                               del_resp.status_code)
-        except Exception as e:
-            logger.warning("Impossible de supprimer l'ancien fichier (non bloquant) : %s", e)
+            files = {'content': ('pull_marchand.csv', csv_bytes, 'text/csv')}
+            data  = {
+                'file_type':   'form_media',
+                'filename':    'pull_marchand.csv',
+                'description': 'Données marchands pour pulldata() — généré automatiquement',
+            }
+            resp = requests.post(files_url, headers=hdrs,
+                                 files=files, data=data, timeout=60)
 
-    return upload_ok
+            if resp.status_code in (200, 201):
+                logger.info("pull_marchand.csv uploadé (tentative %d/%d).",
+                            attempt, max_retries)
+                return True
+
+            # Erreur côté KoboToolbox — on réessaie si c'est un 5xx
+            logger.warning("Upload tentative %d/%d : HTTP %s — %s",
+                           attempt, max_retries, resp.status_code, resp.text[:200])
+            if resp.status_code < 500 or attempt == max_retries:
+                break  # erreur 4xx ou dernière tentative → inutile de réessayer
+
+            wait = 2 ** attempt  # backoff exponentiel : 2s, 4s, 8s
+            logger.info("Attente %ds avant réessai…", wait)
+            time.sleep(wait)
+
+        except Exception as e:
+            logger.error("Erreur upload tentative %d/%d : %s", attempt, max_retries, e)
+            if attempt == max_retries:
+                break
+            time.sleep(2 ** attempt)
+
+    logger.error("Upload pull_marchand.csv échoué après %d tentatives.", max_retries)
+    return False
 
 
 def sync_pull_marchand_csv():
