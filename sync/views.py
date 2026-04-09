@@ -12,6 +12,8 @@ from django.views.decorators.http import require_POST
 
 from .csv_sync import sync_pull_marchand_csv
 from .scheduler import get_scheduler
+from dashboard.kobo_marchand_service import invalidate_cache as _invalidate_marchand
+from dashboard.kobo_opener_service   import invalidate_cache as _invalidate_opener
 
 logger = logging.getLogger('sync')
 
@@ -79,6 +81,9 @@ def trigger_sync(request):
     if request.method != 'POST':
         return JsonResponse({'error': 'Méthode non autorisée.'}, status=405)
     result = sync_pull_marchand_csv()
+    # Invalider le cache dashboard pour que les données soient rechargées
+    _invalidate_marchand()
+    _invalidate_opener()
     return JsonResponse(result)
 
 
@@ -133,6 +138,9 @@ def _async_sync():
     """Exécute le sync dans un thread séparé pour ne pas bloquer le webhook."""
     try:
         result = sync_pull_marchand_csv()
-        logger.info("Sync webhook terminé : %s", result)
+        # Invalider le cache pour que le dashboard recharge les nouvelles données
+        _invalidate_marchand()
+        _invalidate_opener()
+        logger.info("Sync webhook terminé + cache invalidé : %s", result)
     except Exception as e:
         logger.error("Erreur sync webhook : %s", e)

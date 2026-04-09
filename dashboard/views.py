@@ -16,12 +16,14 @@ from .kobo_marchand_service import (
     fetch_submissions as fetch_marchands,
     normalize as normalize_marchands,
     compute_kpis as kpis_marchands,
+    get_cache_timestamp as marchand_cache_ts,
     LABELS as LABELS_MARCHAND,
 )
 from .kobo_opener_service import (
     fetch_submissions as fetch_openers,
     normalize as normalize_openers,
     compute_kpis as kpis_openers,
+    get_cache_timestamp as opener_cache_ts,
     LABELS as LABELS_OPENER,
 )
 # Colonnes export Excel Opener (correspond aux clés de normalize_openers)
@@ -63,6 +65,7 @@ def dashboard_marchand(request):
     context = {
         'kpis':            kpis,
         'nb_rows':         len(rows),
+        'cache_at':        marchand_cache_ts(),
         # JSON pour Chart.js
         'region_labels_j': json.dumps(kpis['region_labels']),
         'region_values_j': json.dumps(kpis['region_values']),
@@ -113,6 +116,7 @@ def dashboard_opener(request):
     context = {
         'kpis':              kpis,
         'nb_rows':           len(rows),
+        'cache_at':          opener_cache_ts(),
         'region_labels_j':   json.dumps(kpis['region_labels']),
         'region_values_j':   json.dumps(kpis['region_values']),
         'type_labels_j':     json.dumps(list(kpis['types'].keys())),

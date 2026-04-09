@@ -4,9 +4,15 @@ Champs réels confirmés par introspection API le 2026-04-09.
 """
 import logging
 import requests
+from datetime import datetime
 from django.conf import settings
+from django.core.cache import cache
 
 logger = logging.getLogger('dashboard')
+
+# ── Clés de cache ──────────────────────────────────────────────
+_CACHE_DATA = 'kobo_marchand_submissions'
+_CACHE_TIME = 'kobo_marchand_cached_at'
 
 HEADERS = lambda: {
     'Authorization': f"Token {settings.KOBO_API_TOKEN}",
@@ -85,6 +91,14 @@ def _decode_gps(sub):
 
 
 def fetch_submissions(limit=15000):
+    # ── Retourner depuis le cache si disponible ────────────────
+    cached = cache.get(_CACHE_DATA)
+    if cached is not None:
+        logger.info("Marchand : %d soumissions depuis le cache.", len(cached))
+        return cached
+
+    # ── Appel API KoBoToolbox ──────────────────────────────────
+    logger.info("Marchand : cache absent — appel API KoBoToolbox en cours…")
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_MARCHAND_ASSET_UID
     if not settings.KOBO_API_TOKEN:
@@ -118,8 +132,28 @@ def fetch_submissions(limit=15000):
             logger.error("Marchand : Erreur — %s", e)
             return results
 
-    logger.info("Marchand : %d soumissions récupérées.", len(results))
+    logger.info("Marchand : %d soumissions récupérées depuis KoBoToolbox.", len(results))
+
+    # ── Mettre en cache ────────────────────────────────────────
+    if results:
+        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 1800)
+        now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
+        cache.set(_CACHE_DATA, results, timeout=timeout)
+        cache.set(_CACHE_TIME, now_str,  timeout=timeout + 86400)
+
     return results
+
+
+def get_cache_timestamp():
+    """Retourne l'horodatage de la dernière mise en cache (str ou None)."""
+    return cache.get(_CACHE_TIME)
+
+
+def invalidate_cache():
+    """Supprime les données marchands du cache (appelé après chaque sync)."""
+    cache.delete(_CACHE_DATA)
+    cache.delete(_CACHE_TIME)
+    logger.info("Cache marchand invalidé.")
 
 
 def normalize(submissions):

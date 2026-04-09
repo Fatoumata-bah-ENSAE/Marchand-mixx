@@ -155,6 +155,23 @@ KOBO_BASE_URL           = config('KOBO_BASE_URL',           default='https://kf.
 KOBO_MARCHAND_ASSET_UID = config('KOBO_MARCHAND_ASSET_UID', default='')
 KOBO_OPENER_ASSET_UID   = config('KOBO_OPENER_ASSET_UID',   default='')
 
+# ── Cache (DatabaseCache → Neon PostgreSQL) ───────────────────
+# Les données KoboToolbox sont mises en cache pour éviter les appels API
+# répétés (10 000+ soumissions = ~90 secondes sans cache).
+# Le cache est invalidé automatiquement après chaque sync (webhook/manuel).
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'django_cache_table',
+        'TIMEOUT': 60 * 30,  # 30 minutes par défaut
+        'OPTIONS': {
+            'MAX_ENTRIES': 50,
+        }
+    }
+}
+# Durée du cache en secondes (surchargeable via .env)
+KOBO_CACHE_TIMEOUT = config('KOBO_CACHE_TIMEOUT', default=30 * 60, cast=int)
+
 # ── APScheduler (sync automatique de secours toutes les N min) ─
 SCHEDULER_ENABLED          = config('SCHEDULER_ENABLED',          default=False, cast=bool)
 PULL_CSV_SYNC_INTERVAL_MIN = config('PULL_CSV_SYNC_INTERVAL_MIN', default=30,    cast=int)
