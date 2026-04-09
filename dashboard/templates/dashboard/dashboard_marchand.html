@@ -284,14 +284,11 @@ new Chart(document.getElementById('chartEquipe'), {
   }
 });
 
-/* ── DataTable avec chargement AJAX ─────────────────────── */
+/* ── DataTable — données injectées directement (pas d'appel AJAX) ── */
+const marchandRows = {{ rows_json|safe }};
 $(document).ready(function () {
   const table = $('#dataTableMarchand').DataTable({
-    processing: true,
-    ajax: {
-      url: "{% url 'api_marchand_data' %}",
-      dataSrc: 'data',
-    },
+    data: marchandRows,
     columns: [
       { data: 'num_marchand_pull', defaultContent: '—' },
       { data: 'equipe',            defaultContent: '—' },

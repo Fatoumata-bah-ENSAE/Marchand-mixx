@@ -237,11 +237,11 @@ new Chart(document.getElementById('chartProfil'), {
   }
 });
 
-/* DataTable AJAX */
+/* DataTable — données injectées directement (pas d'appel AJAX) */
+const openerRows = {{ rows_json|safe }};
 $(document).ready(function () {
   $('#dataTableOpener').DataTable({
-    processing: true,
-    ajax: { url: "{% url 'api_opener_data' %}", dataSrc: 'data' },
+    data: openerRows,
     columns: [
       { data: 'num_marchand_pull',      defaultContent: '—' },
       { data: 'nom_structure_marchand', defaultContent: '—' },
