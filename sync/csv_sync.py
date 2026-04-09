@@ -137,7 +137,12 @@ def save_csv_locally(csv_content):
 def upload_csv_to_kobo(csv_content):
     """
     Uploade pull_marchand.csv dans les médias du formulaire Opener sur KoBoToolbox.
-    Supprime l'ancien fichier avant d'uploader le nouveau.
+
+    Ordre des opérations (critique) :
+      1. Récupérer l'URL de l'ancien fichier (sans le supprimer)
+      2. Uploader le nouveau fichier
+      3. Seulement si l'upload réussit → supprimer l'ancien
+    Ainsi, en cas d'échec de l'upload, l'ancien fichier reste intact.
     """
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_OPENER_ASSET_UID
@@ -148,21 +153,22 @@ def upload_csv_to_kobo(csv_content):
     files_url = f"{base}/api/v2/assets/{uid}/files/"
     hdrs = _headers()
 
-    # Supprimer l'ancien pull_marchand.csv
+    # ── Étape 1 : mémoriser l'URL de l'ancien fichier (NE PAS supprimer encore) ──
+    old_file_url = None
     try:
         resp = requests.get(files_url, headers=hdrs, timeout=15)
         if resp.ok:
             for item in resp.json().get('results', []):
                 fname = item.get('metadata', {}).get('filename', '')
                 if fname == 'pull_marchand.csv':
-                    del_url = item.get('url', '')
-                    if del_url:
-                        requests.delete(del_url, headers=hdrs, timeout=10)
-                        logger.info("Ancien pull_marchand.csv supprimé de KoBoToolbox.")
+                    old_file_url = item.get('url', '')
+                    logger.info("Ancien pull_marchand.csv trouvé : %s", old_file_url)
+                    break
     except Exception as e:
-        logger.warning("Impossible de supprimer l'ancien fichier : %s", e)
+        logger.warning("Impossible de lister les fichiers Kobo : %s", e)
 
-    # Uploader le nouveau
+    # ── Étape 2 : uploader le nouveau fichier ────────────────────────────────────
+    upload_ok = False
     try:
         csv_bytes = csv_content.encode('utf-8-sig')
         files = {'content': ('pull_marchand.csv', csv_bytes, 'text/csv')}
@@ -171,16 +177,28 @@ def upload_csv_to_kobo(csv_content):
             'filename':    'pull_marchand.csv',
             'description': 'Données marchands pour pulldata() — généré automatiquement',
         }
-        resp  = requests.post(files_url, headers=hdrs, files=files, data=data, timeout=60)
+        resp = requests.post(files_url, headers=hdrs, files=files, data=data, timeout=60)
         if resp.status_code in (200, 201):
-            logger.info("pull_marchand.csv uploadé sur KoBoToolbox (uid=%s).", uid)
-            return True
+            logger.info("pull_marchand.csv uploadé avec succès (uid=%s).", uid)
+            upload_ok = True
         else:
-            logger.error("Échec upload : HTTP %s — %s", resp.status_code, resp.text[:200])
-            return False
+            logger.error("Échec upload : HTTP %s — %s", resp.status_code, resp.text[:300])
     except Exception as e:
         logger.error("Erreur upload KoBoToolbox : %s", e)
-        return False
+
+    # ── Étape 3 : supprimer l'ancien SEULEMENT si le nouvel upload a réussi ──────
+    if upload_ok and old_file_url:
+        try:
+            del_resp = requests.delete(old_file_url, headers=hdrs, timeout=10)
+            if del_resp.ok:
+                logger.info("Ancien pull_marchand.csv supprimé de KoBoToolbox.")
+            else:
+                logger.warning("Suppression ancien fichier : HTTP %s (non bloquant).",
+                               del_resp.status_code)
+        except Exception as e:
+            logger.warning("Impossible de supprimer l'ancien fichier (non bloquant) : %s", e)
+
+    return upload_ok
 
 
 def sync_pull_marchand_csv():
