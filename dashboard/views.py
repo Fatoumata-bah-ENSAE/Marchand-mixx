@@ -96,6 +96,10 @@ def dashboard_marchand(request):
 @login_required
 def api_marchand_data(request):
     """Endpoint JSON pour DataTable AJAX (formulaire Marchands)."""
+    if not marchand_cache_ready():
+        # Cache pas encore prêt — retourner vide sans déclencher un fetch
+        # (le fetch tourne déjà en arrière-plan via la page de chargement)
+        return JsonResponse({'data': [], 'total': 0, 'loading': True})
     submissions = fetch_marchands()
     rows        = normalize_marchands(submissions)
     return JsonResponse({'data': rows, 'total': len(rows)})
@@ -104,6 +108,9 @@ def api_marchand_data(request):
 @login_required
 def export_marchand_xlsx(request):
     """Exporte les données Marchands en .xlsx."""
+    if not marchand_cache_ready():
+        return HttpResponse("Données en cours de chargement. Réessayez dans 1-2 minutes.",
+                            status=503, content_type='text/plain')
     submissions = fetch_marchands()
     rows        = normalize_marchands(submissions)
     COLS = list(LABELS_MARCHAND.keys())
@@ -155,6 +162,8 @@ def dashboard_opener(request):
 @login_required
 def api_opener_data(request):
     """Endpoint JSON pour DataTable AJAX (formulaire Opener)."""
+    if not opener_cache_ready():
+        return JsonResponse({'data': [], 'total': 0, 'loading': True})
     submissions = fetch_openers()
     rows        = normalize_openers(submissions)
     return JsonResponse({'data': rows, 'total': len(rows)})
@@ -163,6 +172,9 @@ def api_opener_data(request):
 @login_required
 def export_opener_xlsx(request):
     """Exporte les données Opener en .xlsx."""
+    if not opener_cache_ready():
+        return HttpResponse("Données en cours de chargement. Réessayez dans 1-2 minutes.",
+                            status=503, content_type='text/plain')
     submissions = fetch_openers()
     rows        = normalize_openers(submissions)
     return _build_xlsx(
