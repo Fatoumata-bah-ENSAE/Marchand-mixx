@@ -167,13 +167,23 @@ def _do_fetch(limit=15000):
     logger.info("Opener : %d rows normalisées.", len(rows))
 
     try:
-        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 1800)
+        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
         now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
         cache.set(_CACHE_ROWS, rows,    timeout=timeout)
         cache.set(_CACHE_TIME, now_str, timeout=timeout + 86400)
-        logger.info("Opener : cache mis à jour.")
+        logger.info("Opener : cache mis à jour (%d rows).", len(rows))
     except Exception as e:
-        logger.warning("Opener : impossible de cacher (%s).", e)
+        logger.warning("Opener : 1er essai cache échoué (%s) — création table…", e)
+        try:
+            from django.core.management import call_command
+            call_command('createcachetable', verbosity=0)
+            timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
+            cache.set(_CACHE_ROWS, rows, timeout=timeout)
+            cache.set(_CACHE_TIME, datetime.now().strftime('%d/%m/%Y à %H:%M'),
+                      timeout=timeout + 86400)
+            logger.info("Opener : cache OK après création table (%d rows).", len(rows))
+        except Exception as e2:
+            logger.error("Opener : impossible de cacher même après createcachetable : %s", e2)
 
     _fetch_event.set()
 

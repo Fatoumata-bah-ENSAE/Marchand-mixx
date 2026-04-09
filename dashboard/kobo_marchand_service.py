@@ -192,23 +192,25 @@ def _do_fetch(limit=15000):
 
     logger.info("Marchand : %d rows normalisées.", len(rows))
 
-    # Mise en cache
+    # Mise en cache — si la table n'existe pas encore, on la crée d'abord
     try:
-        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 1800)
+        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
         now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
         cache.set(_CACHE_ROWS, rows,    timeout=timeout)
         cache.set(_CACHE_TIME, now_str, timeout=timeout + 86400)
         logger.info("Marchand : cache mis à jour (%d rows).", len(rows))
     except Exception as e:
-        logger.warning("Marchand : impossible de cacher (%s) — données en mémoire.", e)
-        # Même sans cache DB, on garde les rows pour cette instance
-        import django.core.cache as _dc
+        logger.warning("Marchand : 1er essai cache échoué (%s) — création table…", e)
         try:
-            from django.core.cache.backends.locmem import LocMemCache
-            _dc.cache = LocMemCache('marchand-fallback', {})
-            _dc.cache.set(_CACHE_ROWS, rows, timeout=1800)
-        except Exception:
-            pass
+            from django.core.management import call_command
+            call_command('createcachetable', verbosity=0)
+            timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
+            cache.set(_CACHE_ROWS, rows, timeout=timeout)
+            cache.set(_CACHE_TIME, datetime.now().strftime('%d/%m/%Y à %H:%M'),
+                      timeout=timeout + 86400)
+            logger.info("Marchand : cache OK après création table (%d rows).", len(rows))
+        except Exception as e2:
+            logger.error("Marchand : impossible de cacher même après createcachetable : %s", e2)
 
     _fetch_event.set()
 
