@@ -1,12 +1,11 @@
 """
 Service KoBoToolbox — Formulaire 1 : FORMULAIRE DE DEMANDE CREATION MARCHAND
 
-Stratégie mémoire (free tier 512 MB) :
-- Normalisation en streaming : on libère chaque page brute avant la suivante
-  → jamais deux copies complètes simultanément en RAM
-- Verrou threading.Event natif : indépendant du cache (survit si la table
-  de cache n'existe pas encore au premier démarrage)
-- Cache sur rows normalisées seulement (~15 champs vs ~50 bruts)
+Architecture cache :
+- Primaire  : DatabaseCache Neon PostgreSQL (persistant entre redémarrages)
+- Fallback  : _mem_rows (variable module, vit tant que le process vit)
+- fetch_rows() ne déclenche JAMAIS de requête API — réservé à _do_fetch()
+- _do_fetch() est appelé UNIQUEMENT via start_background_fetch() (lock)
 """
 import logging
 import threading
@@ -17,20 +16,21 @@ from django.core.cache import cache
 
 logger = logging.getLogger('dashboard')
 
-# ── Clés de cache ──────────────────────────────────────────────
+# ── Clés de cache DB ──────────────────────────────────────────
 _CACHE_ROWS = 'kobo_marchand_rows'
 _CACHE_TIME = 'kobo_marchand_cached_at'
 
-# ── Verrou natif (pas de dépendance au cache) ─────────────────
-_fetch_lock  = threading.Lock()
-_fetch_event = threading.Event()   # set() quand les données sont prêtes
+# ── État en mémoire (fallback si DB cache indisponible) ───────
+_mem_rows: list | None = None          # données en mémoire
+_mem_time: str  | None = None
+_fetch_lock  = threading.Lock()        # un seul fetch à la fois
+_fetch_event = threading.Event()       # signale que les données sont prêtes
 
 HEADERS = lambda: {
     'Authorization': f"Token {settings.KOBO_API_TOKEN}",
     'Accept': 'application/json',
 }
 
-# ── Décodage des choix ────────────────────────────────────────
 EQUIPE_MAP = {'1': 'Mixx', '2': 'Top Image'}
 TYPE_STRUCTURE_MAP = {
     '1': 'SUPER MARCHE', '2': 'PHARMACIE',
@@ -44,7 +44,6 @@ REGION_MAP = {
     'fatick': 'Fatick', 'kolda': 'Kolda', 'matam': 'Matam',
     'kaffrine': 'Kaffrine', 'kedougou': 'Kédougou', 'sedhiou': 'Sédhiou',
 }
-
 LABELS = {
     'num_marchand_pull':       'N° Marchand',
     'equipe':                  'Équipe',
@@ -81,10 +80,9 @@ def _decode_gps(sub):
 
 
 def _normalize_one(sub):
-    """Normalise UNE soumission brute → dict compact (15 champs)."""
-    lat, lng   = _decode_gps(sub)
-    region_raw = (sub.get('filtre_regions') or '').lower()
-    dept_raw   = sub.get('fitre_departs') or ''
+    lat, lng    = _decode_gps(sub)
+    region_raw  = (sub.get('filtre_regions') or '').lower()
+    dept_raw    = sub.get('fitre_departs') or ''
     return {
         'num_marchand_pull':       str(sub.get('numero_marchand') or ''),
         'equipe':                  EQUIPE_MAP.get(str(sub.get('equipes') or ''), str(sub.get('equipes') or '')),
@@ -105,12 +103,15 @@ def _normalize_one(sub):
 
 # ── API publique ──────────────────────────────────────────────
 
-def is_cache_ready():
-    """Vrai si les rows sont disponibles (cache DB ou event Python)."""
-    if _fetch_event.is_set():
+def is_cache_ready() -> bool:
+    """Vrai si des données sont disponibles (mémoire OU base de cache)."""
+    global _mem_rows
+    if _mem_rows is not None:
         return True
     try:
-        if cache.get(_CACHE_ROWS) is not None:
+        data = cache.get(_CACHE_ROWS)
+        if data is not None:
+            _mem_rows = data          # copie locale pour éviter le prochain appel DB
             _fetch_event.set()
             return True
     except Exception:
@@ -118,15 +119,31 @@ def is_cache_ready():
     return False
 
 
+def fetch_rows() -> list:
+    """
+    Retourne les rows depuis la mémoire ou le cache DB.
+    NE DÉCLENCHE JAMAIS de fetch API — utiliser start_background_fetch().
+    """
+    global _mem_rows
+    if _mem_rows is not None:
+        return _mem_rows
+    try:
+        data = cache.get(_CACHE_ROWS)
+        if data is not None:
+            _mem_rows = data
+            _fetch_event.set()
+            return data
+    except Exception:
+        pass
+    return []
+
+
 def start_background_fetch():
-    """
-    Lance _do_fetch() dans un thread daemon si pas déjà en cours.
-    Retourne immédiatement — jamais bloquant.
-    """
+    """Lance _do_fetch() dans un thread daemon si cache vide et pas déjà en cours."""
     if is_cache_ready():
         return
     if not _fetch_lock.acquire(blocking=False):
-        logger.info("Marchand : fetch déjà en cours, skip.")
+        logger.info("Marchand : fetch déjà en cours.")
         return
 
     def _worker():
@@ -138,19 +155,17 @@ def start_background_fetch():
             _fetch_lock.release()
 
     threading.Thread(target=_worker, daemon=True, name='marchand-fetch').start()
-    logger.info("Marchand : thread de fetch démarré.")
+    logger.info("Marchand : thread fetch démarré.")
 
 
 def _do_fetch(limit=15000):
-    """
-    Récupère les données KoboToolbox PAGE PAR PAGE et normalise
-    à la volée — les données brutes de chaque page sont libérées
-    avant de passer à la suivante → pic RAM divisé par 2.
-    """
+    """Fetch KoboToolbox page par page, normalise, stocke en mémoire ET en cache DB."""
+    global _mem_rows, _mem_time
+
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_MARCHAND_ASSET_UID
     if not settings.KOBO_API_TOKEN or not uid:
-        logger.error("Marchand : KOBO_API_TOKEN ou UID manquant.")
+        logger.error("Marchand : token ou UID manquant.")
         return
 
     rows = []
@@ -159,28 +174,22 @@ def _do_fetch(limit=15000):
 
     while url:
         try:
-            resp = requests.get(url, headers=HEADERS(), timeout=30)
+            resp    = requests.get(url, headers=HEADERS(), timeout=30)
             if resp.status_code in (401, 404):
-                logger.error("Marchand : HTTP %s — arrêt.", resp.status_code)
+                logger.error("Marchand : HTTP %s.", resp.status_code)
                 return
             resp.raise_for_status()
             data    = resp.json()
             results = data.get('results', [])
-
-            # Normalise et ajoute — libère la page brute immédiatement
             rows.extend(_normalize_one(s) for s in results)
-            del results      # libère la mémoire de la page brute
+            del results
             resp.close()
-
             url   = data.get('next')
             page += 1
-            logger.debug("Marchand : page %d — %d rows total", page, len(rows))
-
             if len(rows) >= limit:
                 break
-
         except requests.exceptions.ConnectionError:
-            logger.error("Marchand : connexion KoboToolbox impossible.")
+            logger.error("Marchand : connexion impossible.")
             return
         except Exception as e:
             logger.error("Marchand : erreur page %d : %s", page, e)
@@ -191,66 +200,55 @@ def _do_fetch(limit=15000):
         return
 
     logger.info("Marchand : %d rows normalisées.", len(rows))
+    now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
 
-    # Mise en cache — si la table n'existe pas encore, on la crée d'abord
-    try:
-        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
-        now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
-        cache.set(_CACHE_ROWS, rows,    timeout=timeout)
-        cache.set(_CACHE_TIME, now_str, timeout=timeout + 86400)
-        logger.info("Marchand : cache mis à jour (%d rows).", len(rows))
-    except Exception as e:
-        logger.warning("Marchand : 1er essai cache échoué (%s) — création table…", e)
-        try:
-            from django.core.management import call_command
-            call_command('createcachetable', verbosity=0)
-            timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
-            cache.set(_CACHE_ROWS, rows, timeout=timeout)
-            cache.set(_CACHE_TIME, datetime.now().strftime('%d/%m/%Y à %H:%M'),
-                      timeout=timeout + 86400)
-            logger.info("Marchand : cache OK après création table (%d rows).", len(rows))
-        except Exception as e2:
-            logger.error("Marchand : impossible de cacher même après createcachetable : %s", e2)
-
+    # 1. Mémoire (toujours disponible, instantané)
+    _mem_rows = rows
+    _mem_time = now_str
     _fetch_event.set()
+    logger.info("Marchand : données disponibles en mémoire.")
+
+    # 2. Cache DB (optionnel — persistant entre redémarrages)
+    _try_store_cache(rows, now_str)
 
 
-def fetch_rows(limit=15000):
-    """Point d'entrée principal pour les views."""
-    # 1. Essai cache DB
-    try:
-        cached = cache.get(_CACHE_ROWS)
-        if cached is not None:
-            _fetch_event.set()
-            logger.info("Marchand : %d rows depuis le cache.", len(cached))
-            return cached
-    except Exception as e:
-        logger.warning("Marchand : cache indisponible (%s).", e)
+def _try_store_cache(rows, now_str):
+    """Stocke en cache DB avec createcachetable automatique si nécessaire."""
+    timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
+    for attempt in range(2):
+        try:
+            cache.set(_CACHE_ROWS, rows,    timeout=timeout)
+            cache.set(_CACHE_TIME, now_str, timeout=timeout + 86400)
+            logger.info("Marchand : %d rows en cache DB.", len(rows))
+            return
+        except Exception as e:
+            if attempt == 0:
+                logger.warning("Marchand : cache DB raté (%s) — createcachetable…", e)
+                try:
+                    from django.core.management import call_command
+                    call_command('createcachetable', verbosity=0)
+                except Exception:
+                    pass
+            else:
+                logger.warning("Marchand : cache DB indisponible, mémoire seule utilisée.")
 
-    # 2. Fetch synchrone (appelé depuis le thread background)
-    _do_fetch(limit)
 
-    try:
-        rows = cache.get(_CACHE_ROWS) or []
-    except Exception:
-        rows = []
-    return rows
-
-
-# Alias pour compatibilité
-def fetch_submissions(limit=15000):
-    return fetch_rows(limit)
+# Alias
+def fetch_submissions():
+    return fetch_rows()
 
 
 def normalize(submissions):
     if not submissions:
         return []
     if isinstance(submissions[0], dict) and 'num_marchand_pull' in submissions[0]:
-        return submissions   # déjà normalisé
+        return submissions
     return [_normalize_one(s) for s in submissions]
 
 
 def get_cache_timestamp():
+    if _mem_time:
+        return _mem_time
     try:
         return cache.get(_CACHE_TIME)
     except Exception:
@@ -258,75 +256,60 @@ def get_cache_timestamp():
 
 
 def invalidate_cache():
+    global _mem_rows, _mem_time
+    _mem_rows = None
+    _mem_time = None
+    _fetch_event.clear()
     try:
         cache.delete(_CACHE_ROWS)
         cache.delete(_CACHE_TIME)
-        _fetch_event.clear()
-        logger.info("Cache marchand invalidé.")
-    except Exception as e:
-        logger.warning("Cache marchand invalidation : %s", e)
+    except Exception:
+        pass
+    logger.info("Cache marchand invalidé.")
 
-
-# ── KPIs ──────────────────────────────────────────────────────
 
 def compute_kpis(rows):
     if not rows:
         return _empty_kpis()
-
     total    = len(rows)
     avec_gps = sum(1 for r in rows if r.get('latitude') not in ('', None))
-
-    regions = {}
+    regions  = {}
     for r in rows:
         reg = r.get('region') or 'Non renseigné'
         regions[reg] = regions.get(reg, 0) + 1
     top_regions = sorted(regions.items(), key=lambda x: x[1], reverse=True)
-
     types = {}
     for r in rows:
         t = r.get('type_structure_marchand') or 'Non renseigné'
         types[t] = types.get(t, 0) + 1
-
     profils = {}
     for r in rows:
         p = r.get('profil_marchand') or 'Non renseigné'
         profils[p] = profils.get(p, 0) + 1
-
     equipes = {}
     for r in rows:
         e = r.get('equipe') or 'Non renseigné'
         equipes[e] = equipes.get(e, 0) + 1
-
     mois_counts = {}
     for r in rows:
         d = (r.get('date_remontee_marchand') or r.get('_submission_time') or '')[:7]
         if d and len(d) == 7:
             mois_counts[d] = mois_counts.get(d, 0) + 1
     mois_sorted = sorted(mois_counts.items())
-
     return {
-        'total':         total,
-        'avec_gps':      avec_gps,
-        'sans_gps':      total - avec_gps,
-        'taux_gps':      round(avec_gps / total * 100, 1) if total else 0,
-        'nb_regions':    len(regions),
-        'nb_equipes':    len(equipes),
-        'top_regions':   top_regions[:10],
-        'types':         types,
-        'profils':       profils,
-        'equipes':       equipes,
-        'mois_labels':   [m[0] for m in mois_sorted],
-        'mois_values':   [m[1] for m in mois_sorted],
-        'region_labels': [r[0] for r in top_regions[:10]],
-        'region_values': [r[1] for r in top_regions[:10]],
+        'total': total, 'avec_gps': avec_gps, 'sans_gps': total - avec_gps,
+        'taux_gps': round(avec_gps / total * 100, 1) if total else 0,
+        'nb_regions': len(regions), 'nb_equipes': len(equipes),
+        'top_regions': top_regions[:10], 'types': types, 'profils': profils, 'equipes': equipes,
+        'mois_labels': [m[0] for m in mois_sorted], 'mois_values': [m[1] for m in mois_sorted],
+        'region_labels': [r[0] for r in top_regions[:10]], 'region_values': [r[1] for r in top_regions[:10]],
     }
 
 
 def _empty_kpis():
     return {
         'total': 0, 'avec_gps': 0, 'sans_gps': 0, 'taux_gps': 0,
-        'nb_regions': 0, 'nb_equipes': 0,
-        'top_regions': [], 'types': {}, 'profils': {}, 'equipes': {},
-        'mois_labels': [], 'mois_values': [],
-        'region_labels': [], 'region_values': [],
+        'nb_regions': 0, 'nb_equipes': 0, 'top_regions': [],
+        'types': {}, 'profils': {}, 'equipes': {},
+        'mois_labels': [], 'mois_values': [], 'region_labels': [], 'region_values': [],
     }

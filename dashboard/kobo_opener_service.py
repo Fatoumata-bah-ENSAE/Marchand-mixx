@@ -1,8 +1,9 @@
 """
 Service KoBoToolbox — Formulaire 2 : SUIVI CREATION MARCHAND
 
-Même stratégie mémoire que kobo_marchand_service :
-normalisation en streaming, verrou threading.Event natif.
+Même architecture que kobo_marchand_service :
+- _mem_rows fallback mémoire garantit qu'il n'y a jamais deux fetches simultanés
+- fetch_rows() ne déclenche JAMAIS de fetch API
 """
 import logging
 import threading
@@ -13,8 +14,11 @@ from django.core.cache import cache
 
 logger = logging.getLogger('dashboard')
 
-_CACHE_ROWS  = 'kobo_opener_rows'
-_CACHE_TIME  = 'kobo_opener_cached_at'
+_CACHE_ROWS = 'kobo_opener_rows'
+_CACHE_TIME = 'kobo_opener_cached_at'
+
+_mem_rows: list | None = None
+_mem_time: str  | None = None
 _fetch_lock  = threading.Lock()
 _fetch_event = threading.Event()
 
@@ -58,7 +62,6 @@ def _normalize_one(sub):
     lng_op = sub.get('user_longitude')
     if lat_op is None or lng_op is None:
         lat_op, lng_op = _decode_gps_field(sub.get('coordonnee_gps', ''))
-
     duree_min = None
     try:
         t_start = (sub.get('start') or '')[:19]
@@ -69,7 +72,6 @@ def _normalize_one(sub):
             duree_min = round((de - ds).total_seconds() / 60, 1)
     except Exception:
         pass
-
     return {
         'num_marchand_pull':       str(sub.get('numero_marchand') or ''),
         'nom_structure_marchand':  str(sub.get('var_nom_structure') or ''),
@@ -90,11 +92,14 @@ def _normalize_one(sub):
     }
 
 
-def is_cache_ready():
-    if _fetch_event.is_set():
+def is_cache_ready() -> bool:
+    global _mem_rows
+    if _mem_rows is not None:
         return True
     try:
-        if cache.get(_CACHE_ROWS) is not None:
+        data = cache.get(_CACHE_ROWS)
+        if data is not None:
+            _mem_rows = data
             _fetch_event.set()
             return True
     except Exception:
@@ -102,11 +107,27 @@ def is_cache_ready():
     return False
 
 
+def fetch_rows() -> list:
+    """Retourne les rows depuis mémoire ou cache DB. Ne fait jamais de fetch API."""
+    global _mem_rows
+    if _mem_rows is not None:
+        return _mem_rows
+    try:
+        data = cache.get(_CACHE_ROWS)
+        if data is not None:
+            _mem_rows = data
+            _fetch_event.set()
+            return data
+    except Exception:
+        pass
+    return []
+
+
 def start_background_fetch():
     if is_cache_ready():
         return
     if not _fetch_lock.acquire(blocking=False):
-        logger.info("Opener : fetch déjà en cours, skip.")
+        logger.info("Opener : fetch déjà en cours.")
         return
 
     def _worker():
@@ -118,14 +139,16 @@ def start_background_fetch():
             _fetch_lock.release()
 
     threading.Thread(target=_worker, daemon=True, name='opener-fetch').start()
-    logger.info("Opener : thread de fetch démarré.")
+    logger.info("Opener : thread fetch démarré.")
 
 
 def _do_fetch(limit=15000):
+    global _mem_rows, _mem_time
+
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_OPENER_ASSET_UID
     if not settings.KOBO_API_TOKEN or not uid:
-        logger.error("Opener : KOBO_API_TOKEN ou UID manquant.")
+        logger.error("Opener : token ou UID manquant.")
         return
 
     rows = []
@@ -136,23 +159,18 @@ def _do_fetch(limit=15000):
         try:
             resp    = requests.get(url, headers=HEADERS(), timeout=30)
             if resp.status_code in (401, 404):
-                logger.error("Opener : HTTP %s — arrêt.", resp.status_code)
+                logger.error("Opener : HTTP %s.", resp.status_code)
                 return
             resp.raise_for_status()
             data    = resp.json()
             results = data.get('results', [])
-
             rows.extend(_normalize_one(s) for s in results)
             del results
             resp.close()
-
             url   = data.get('next')
             page += 1
-            logger.debug("Opener : page %d — %d rows", page, len(rows))
-
             if len(rows) >= limit:
                 break
-
         except requests.exceptions.ConnectionError:
             logger.error("Opener : connexion impossible.")
             return
@@ -165,50 +183,40 @@ def _do_fetch(limit=15000):
         return
 
     logger.info("Opener : %d rows normalisées.", len(rows))
+    now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
 
-    try:
-        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
-        now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
-        cache.set(_CACHE_ROWS, rows,    timeout=timeout)
-        cache.set(_CACHE_TIME, now_str, timeout=timeout + 86400)
-        logger.info("Opener : cache mis à jour (%d rows).", len(rows))
-    except Exception as e:
-        logger.warning("Opener : 1er essai cache échoué (%s) — création table…", e)
-        try:
-            from django.core.management import call_command
-            call_command('createcachetable', verbosity=0)
-            timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
-            cache.set(_CACHE_ROWS, rows, timeout=timeout)
-            cache.set(_CACHE_TIME, datetime.now().strftime('%d/%m/%Y à %H:%M'),
-                      timeout=timeout + 86400)
-            logger.info("Opener : cache OK après création table (%d rows).", len(rows))
-        except Exception as e2:
-            logger.error("Opener : impossible de cacher même après createcachetable : %s", e2)
-
+    # Mémoire en premier (toujours disponible)
+    _mem_rows = rows
+    _mem_time = now_str
     _fetch_event.set()
+    logger.info("Opener : données disponibles en mémoire.")
+
+    # Cache DB (optionnel)
+    _try_store_cache(rows, now_str)
 
 
-def fetch_rows(limit=15000):
-    try:
-        cached = cache.get(_CACHE_ROWS)
-        if cached is not None:
-            _fetch_event.set()
-            logger.info("Opener : %d rows depuis le cache.", len(cached))
-            return cached
-    except Exception as e:
-        logger.warning("Opener : cache indisponible (%s).", e)
+def _try_store_cache(rows, now_str):
+    timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
+    for attempt in range(2):
+        try:
+            cache.set(_CACHE_ROWS, rows,    timeout=timeout)
+            cache.set(_CACHE_TIME, now_str, timeout=timeout + 86400)
+            logger.info("Opener : %d rows en cache DB.", len(rows))
+            return
+        except Exception as e:
+            if attempt == 0:
+                logger.warning("Opener : cache DB raté (%s) — createcachetable…", e)
+                try:
+                    from django.core.management import call_command
+                    call_command('createcachetable', verbosity=0)
+                except Exception:
+                    pass
+            else:
+                logger.warning("Opener : cache DB indisponible, mémoire seule.")
 
-    _do_fetch(limit)
 
-    try:
-        rows = cache.get(_CACHE_ROWS) or []
-    except Exception:
-        rows = []
-    return rows
-
-
-def fetch_submissions(limit=15000):
-    return fetch_rows(limit)
+def fetch_submissions():
+    return fetch_rows()
 
 
 def normalize(submissions):
@@ -220,6 +228,8 @@ def normalize(submissions):
 
 
 def get_cache_timestamp():
+    if _mem_time:
+        return _mem_time
     try:
         return cache.get(_CACHE_TIME)
     except Exception:
@@ -227,23 +237,24 @@ def get_cache_timestamp():
 
 
 def invalidate_cache():
+    global _mem_rows, _mem_time
+    _mem_rows = None
+    _mem_time = None
+    _fetch_event.clear()
     try:
         cache.delete(_CACHE_ROWS)
         cache.delete(_CACHE_TIME)
-        _fetch_event.clear()
-        logger.info("Cache opener invalidé.")
-    except Exception as e:
-        logger.warning("Cache opener invalidation : %s", e)
+    except Exception:
+        pass
+    logger.info("Cache opener invalidé.")
 
 
 def compute_kpis(rows):
     if not rows:
         return _empty_kpis()
-
     total             = len(rows)
     marchands_uniques = len(set(r['num_marchand_pull'] for r in rows if r['num_marchand_pull']))
     avec_gps          = sum(1 for r in rows if r.get('latitude_opener') not in ('', None))
-
     distances = []
     for r in rows:
         try:
@@ -252,34 +263,28 @@ def compute_kpis(rows):
                 distances.append(d)
         except (ValueError, TypeError):
             pass
-    dist_moy = round(sum(distances) / len(distances), 1) if distances else 0
-
+    dist_moy  = round(sum(distances) / len(distances), 1) if distances else 0
     durees    = [r['duree_visite_min'] for r in rows if r.get('duree_visite_min') not in ('', None)]
     duree_moy = round(sum(durees) / len(durees), 1) if durees else 0
-
-    regions = {}
+    regions   = {}
     for r in rows:
         reg = r.get('region') or 'Non renseigné'
         regions[reg] = regions.get(reg, 0) + 1
     top_regions = sorted(regions.items(), key=lambda x: x[1], reverse=True)
-
     types = {}
     for r in rows:
         t = r.get('type_structure_marchand') or 'Non renseigné'
         types[t] = types.get(t, 0) + 1
-
     profils = {}
     for r in rows:
         p = r.get('profil_marchand') or 'Non renseigné'
         profils[p] = profils.get(p, 0) + 1
-
     mois_counts = {}
     for r in rows:
         d = (r.get('date_suivi') or r.get('_submission_time') or '')[:7]
         if d and len(d) == 7:
             mois_counts[d] = mois_counts.get(d, 0) + 1
     mois_sorted = sorted(mois_counts.items())
-
     visites_par_marchand = {}
     for r in rows:
         m   = r.get('num_marchand_pull') or 'Inconnu'
@@ -287,31 +292,21 @@ def compute_kpis(rows):
         key = f"{nom} ({m})"
         visites_par_marchand[key] = visites_par_marchand.get(key, 0) + 1
     top_marchands = sorted(visites_par_marchand.items(), key=lambda x: x[1], reverse=True)[:8]
-
     return {
-        'total':             total,
-        'marchands_uniques': marchands_uniques,
-        'avec_gps':          avec_gps,
-        'taux_gps':          round(avec_gps / total * 100, 1) if total else 0,
-        'dist_moy':          dist_moy,
-        'duree_moy':         duree_moy,
-        'nb_regions':        len(regions),
-        'top_regions':       top_regions[:10],
-        'types':             types,
-        'profils':           profils,
-        'top_marchands':     top_marchands,
-        'mois_labels':       [m[0] for m in mois_sorted],
-        'mois_values':       [m[1] for m in mois_sorted],
-        'region_labels':     [r[0] for r in top_regions[:10]],
-        'region_values':     [r[1] for r in top_regions[:10]],
+        'total': total, 'marchands_uniques': marchands_uniques, 'avec_gps': avec_gps,
+        'taux_gps': round(avec_gps / total * 100, 1) if total else 0,
+        'dist_moy': dist_moy, 'duree_moy': duree_moy, 'nb_regions': len(regions),
+        'top_regions': top_regions[:10], 'types': types, 'profils': profils,
+        'top_marchands': top_marchands,
+        'mois_labels': [m[0] for m in mois_sorted], 'mois_values': [m[1] for m in mois_sorted],
+        'region_labels': [r[0] for r in top_regions[:10]], 'region_values': [r[1] for r in top_regions[:10]],
     }
 
 
 def _empty_kpis():
     return {
-        'total': 0, 'marchands_uniques': 0, 'avec_gps': 0,
-        'taux_gps': 0, 'dist_moy': 0, 'duree_moy': 0, 'nb_regions': 0,
-        'top_regions': [], 'types': {}, 'profils': {}, 'top_marchands': [],
-        'mois_labels': [], 'mois_values': [],
-        'region_labels': [], 'region_values': [],
+        'total': 0, 'marchands_uniques': 0, 'avec_gps': 0, 'taux_gps': 0,
+        'dist_moy': 0, 'duree_moy': 0, 'nb_regions': 0, 'top_regions': [],
+        'types': {}, 'profils': {}, 'top_marchands': [],
+        'mois_labels': [], 'mois_values': [], 'region_labels': [], 'region_values': [],
     }
