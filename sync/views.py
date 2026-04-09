@@ -5,12 +5,12 @@ import logging
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required, user_passes_test
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
-from .csv_sync import sync_pull_marchand_csv
+from .csv_sync import sync_pull_marchand_csv, fetch_marchand_rows, build_csv_content, save_csv_locally
 from .scheduler import get_scheduler
 from dashboard.kobo_marchand_service import invalidate_cache as _invalidate_marchand
 from dashboard.kobo_opener_service   import invalidate_cache as _invalidate_opener
@@ -68,10 +68,10 @@ def sync_status(request):
         'csv_lines':          csv_lines,
         'csv_path':           csv_path,
         'interval_min':       interval_min,
-        # Nouveaux contextes pour les deux mécanismes
         'webhook_ok':         bool(webhook_sec),
         'csv_token_ok':       bool(csv_token),
         'csv_token_preview':  csv_token,
+        'kobo_opener_uid':    getattr(settings, 'KOBO_OPENER_ASSET_UID', ''),
     })
 
 
@@ -85,6 +85,40 @@ def trigger_sync(request):
     _invalidate_marchand()
     _invalidate_opener()
     return JsonResponse(result)
+
+
+# ══════════════════════════════════════════════════════════════
+#  TÉLÉCHARGEMENT CSV — mise à jour manuelle dans Kobo
+# ══════════════════════════════════════════════════════════════
+
+@admin_required
+def download_pull_csv(request):
+    """
+    Génère pull_marchand.csv à la volée depuis KoboToolbox et le
+    retourne en téléchargement direct (pas d'upload API).
+    L'utilisateur l'uploade ensuite manuellement dans les médias Kobo.
+    """
+    try:
+        submissions  = fetch_marchand_rows()
+        if not submissions:
+            return HttpResponse(
+                "Aucune donnée trouvée dans KoboToolbox.",
+                status=502, content_type='text/plain'
+            )
+        csv_content  = build_csv_content(submissions)
+        save_csv_locally(csv_content)          # sauvegarde locale aussi
+
+        response = HttpResponse(
+            csv_content.encode('utf-8-sig'),
+            content_type='text/csv'
+        )
+        response['Content-Disposition'] = 'attachment; filename="pull_marchand.csv"'
+        logger.info("CSV pull_marchand généré et téléchargé (%d lignes).", len(submissions))
+        return response
+
+    except Exception as e:
+        logger.error("Erreur génération CSV : %s", e)
+        return HttpResponse(f"Erreur : {e}", status=500, content_type='text/plain')
 
 
 # ══════════════════════════════════════════════════════════════

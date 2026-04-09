@@ -1,351 +1,178 @@
 {% extends "dashboard/base.html" %}
-{% block title %}Sync CSV — Mixx{% endblock %}
-{% block page_title %}Synchronisation pull_marchand.csv{% endblock %}
-
-{% block topbar_actions %}
-<button class="btn-refresh" id="btnSyncTop" onclick="triggerSync()">
-  <i class="bi bi-arrow-repeat"></i> Sync maintenant
-</button>
-{% endblock %}
+{% block title %}CSV pull_marchand — Mixx{% endblock %}
+{% block page_title %}Mise à jour CSV pull_marchand{% endblock %}
 
 {% block content %}
 <div class="page-header">
-  <h1><i class="bi bi-arrow-repeat me-2" style="color:var(--yas-yellow);"></i>Sync automatique CSV</h1>
-  <p>Mise à jour automatique de <code>pull_marchand.csv</code> sans intervention manuelle</p>
+  <h1><i class="bi bi-filetype-csv me-2" style="color:var(--yas-yellow);"></i>Fichier pull_marchand.csv</h1>
+  <p>Générez le fichier CSV depuis KoboToolbox, téléchargez-le, puis déposez-le manuellement dans les médias du Formulaire 2.</p>
 </div>
 
-<!-- ══════════════════════════════════════════════════════════
-     ARCHITECTURE — Les 3 mécanismes
-══════════════════════════════════════════════════════════════ -->
-<div class="chart-card mb-4" style="border-left: 5px solid var(--yas-yellow);">
-  <div class="chart-title mb-3">
-    <i class="bi bi-diagram-3-fill me-1"></i>Comment fonctionne la synchronisation ?
-  </div>
-  <div class="row g-3">
-    <!-- Mécanisme 1 : Webhook -->
-    <div class="col-12 col-md-4">
-      <div style="background: rgba(40,199,111,.06); border-radius: 12px; padding: 18px; height: 100%;">
-        <div style="display:flex; align-items:center; gap: 10px; margin-bottom: 12px;">
-          <div style="width: 36px; height: 36px; border-radius: 50%; background: #28c76f;
-                      display: flex; align-items: center; justify-content: center;
-                      color: white; font-weight: 800; font-size: 1rem; flex-shrink: 0;">1</div>
-          <strong style="color: var(--mixx-blue); font-size: .92rem;">Webhook (temps réel)</strong>
-        </div>
-        <p style="font-size: .82rem; color: #555; margin-bottom: 10px;">
-          KoboToolbox appelle votre endpoint Django <strong>immédiatement</strong> après chaque nouvelle
-          soumission du Formulaire 1.
-        </p>
-        <div style="display: flex; align-items: center; gap: 6px; font-size: .78rem; color: #28c76f; font-weight: 600;">
-          <i class="bi bi-lightning-fill"></i> Instantané — 0 délai
-        </div>
-      </div>
-    </div>
-    <!-- Mécanisme 2 : URL CSV -->
-    <div class="col-12 col-md-4">
-      <div style="background: rgba(27,20,100,.05); border-radius: 12px; padding: 18px; height: 100%;">
-        <div style="display:flex; align-items:center; gap: 10px; margin-bottom: 12px;">
-          <div style="width: 36px; height: 36px; border-radius: 50%; background: var(--mixx-blue);
-                      display: flex; align-items: center; justify-content: center;
-                      color: var(--yas-yellow); font-weight: 800; font-size: 1rem; flex-shrink: 0;">2</div>
-          <strong style="color: var(--mixx-blue); font-size: .92rem;">URL CSV dans Médias</strong>
-        </div>
-        <p style="font-size: .82rem; color: #555; margin-bottom: 10px;">
-          Dans les médias du Formulaire 2, pointez vers l'URL Django.
-          KoboCollect <strong>télécharge le CSV frais</strong> à chaque synchronisation.
-        </p>
-        <div style="display: flex; align-items: center; gap: 6px; font-size: .78rem; color: var(--mixx-blue); font-weight: 600;">
-          <i class="bi bi-cloud-download-fill"></i> Mis à jour à chaque sync terrain
-        </div>
-      </div>
-    </div>
-    <!-- Mécanisme 3 : Scheduler fallback -->
-    <div class="col-12 col-md-4">
-      <div style="background: rgba(255,159,67,.07); border-radius: 12px; padding: 18px; height: 100%;">
-        <div style="display:flex; align-items:center; gap: 10px; margin-bottom: 12px;">
-          <div style="width: 36px; height: 36px; border-radius: 50%; background: #ff9f43;
-                      display: flex; align-items: center; justify-content: center;
-                      color: white; font-weight: 800; font-size: 1rem; flex-shrink: 0;">3</div>
-          <strong style="color: var(--mixx-blue); font-size: .92rem;">APScheduler (filet)</strong>
-        </div>
-        <p style="font-size: .82rem; color: #555; margin-bottom: 10px;">
-          Sync automatique toutes les {{ interval_min|default:"30" }} minutes en arrière-plan.
-          Filet de secours si le webhook échoue.
-        </p>
-        <div style="display: flex; align-items: center; gap: 6px; font-size: .78rem; color: #ff9f43; font-weight: 600;">
-          <i class="bi bi-clock-fill"></i> Toutes les {{ interval_min|default:"30" }} min
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- ══════════════════════════════════════════════════════════
-     ÉTAT DU SYSTÈME
-══════════════════════════════════════════════════════════════ -->
-<div class="row g-3 mb-4">
-  <div class="col-6 col-md-3">
-    <div class="kpi-card {% if scheduler_running %}green{% else %}orange{% endif %}">
-      <div class="kpi-icon {% if scheduler_running %}green{% else %}orange{% endif %}">
-        <i class="bi bi-{% if scheduler_running %}check-circle-fill{% else %}pause-circle{% endif %}"></i>
-      </div>
-      <div class="kpi-value" style="font-size:1.2rem;">{% if scheduler_running %}Actif{% else %}Inactif{% endif %}</div>
-      <div class="kpi-label">APScheduler</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-3">
-    <div class="kpi-card {% if csv_exists %}green{% else %}red{% endif %}">
-      <div class="kpi-icon teal"><i class="bi bi-filetype-csv"></i></div>
-      <div class="kpi-value">{% if csv_exists %}{{ csv_lines }}{% else %}—{% endif %}</div>
-      <div class="kpi-label">Marchands dans le CSV</div>
-      {% if csv_mtime %}<span class="kpi-badge info" style="font-size:.7rem;">{{ csv_mtime }}</span>{% endif %}
-    </div>
-  </div>
-  <div class="col-6 col-md-3">
-    <div class="kpi-card {% if webhook_ok %}green{% else %}orange{% endif %}">
-      <div class="kpi-icon {% if webhook_ok %}green{% else %}orange{% endif %}">
-        <i class="bi bi-{% if webhook_ok %}lightning-fill{% else %}lightning{% endif %}"></i>
-      </div>
-      <div class="kpi-value" style="font-size:1.2rem;">{% if webhook_ok %}Configuré{% else %}À conf.{% endif %}</div>
-      <div class="kpi-label">Webhook secret</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-3">
-    <div class="kpi-card {% if csv_token_ok %}green{% else %}orange{% endif %}">
-      <div class="kpi-icon {% if csv_token_ok %}teal{% else %}orange{% endif %}">
-        <i class="bi bi-{% if csv_token_ok %}shield-fill-check{% else %}shield-exclamation{% endif %}"></i>
-      </div>
-      <div class="kpi-value" style="font-size:1.2rem;">{% if csv_token_ok %}Sécurisé{% else %}Ouvert{% endif %}</div>
-      <div class="kpi-label">Token CSV API</div>
-    </div>
-  </div>
-</div>
-
-<!-- ══════════════════════════════════════════════════════════
-     URLS À CONFIGURER
-══════════════════════════════════════════════════════════════ -->
+<!-- ══════════ ÉTAPES ══════════ -->
 <div class="row g-3 mb-4">
 
-  <!-- URL CSV pour KoboToolbox médias -->
-  <div class="col-12 col-lg-6">
-    <div class="table-card h-100">
-      <div class="table-title mb-3">
-        <i class="bi bi-link-45deg me-1"></i>URL CSV — Médias KoboToolbox (Formulaire 2)
+  <!-- Étape 1 -->
+  <div class="col-12 col-md-4">
+    <div class="chart-card h-100" style="border-top: 4px solid var(--mixx-blue);">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+        <div style="width:40px;height:40px;border-radius:50%;background:var(--mixx-blue);
+                    display:flex;align-items:center;justify-content:center;
+                    color:var(--yas-yellow);font-weight:800;font-size:1.1rem;flex-shrink:0;">1</div>
+        <strong style="color:var(--mixx-blue);">Générer & Télécharger</strong>
       </div>
-      <p style="font-size:.83rem; color:#555; margin-bottom:14px;">
-        Copiez cette URL et ajoutez-la dans <strong>Settings → Media</strong> du Formulaire 2 sur KoboToolbox.
-        KoboCollect téléchargera automatiquement le CSV à jour à chaque synchronisation de l'enquêteur.
+      <p style="font-size:.84rem;color:#555;margin-bottom:20px;">
+        Cliquez sur le bouton ci-dessous. Django récupère toutes les soumissions du
+        Formulaire 1 et génère le CSV à jour. Le téléchargement démarre automatiquement.
       </p>
-
-      <!-- URL avec token -->
-      <div style="background: var(--bg-light); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;">
-        <div style="font-size: .72rem; font-weight: 700; text-transform: uppercase;
-                    letter-spacing: .08em; color: #aaa; margin-bottom: 6px;">URL à copier dans KoboToolbox</div>
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <code id="csvUrl" style="font-size: .78rem; flex: 1; word-break: break-all;
-                background: white; padding: 8px 12px; border-radius: 7px;
-                border: 1.5px solid #dde; color: var(--mixx-blue);">
-            {{ request.scheme }}://{{ request.get_host }}/api/pull-marchand-csv/{% if csv_token_ok %}?token={{ csv_token_preview }}{% endif %}
-          </code>
-          <button onclick="copyUrl('csvUrl')" title="Copier"
-                  style="background: var(--mixx-blue); color: var(--yas-yellow); border: none;
-                         border-radius: 8px; padding: 8px 12px; cursor: pointer; flex-shrink: 0;
-                         font-size: .9rem;">
-            <i class="bi bi-clipboard" id="iconCsvCopy"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- Guide étapes -->
-      <div style="font-size: .8rem; color: #666;">
-        <div style="font-weight: 700; color: var(--mixx-blue); margin-bottom: 8px;">
-          Étapes dans KoboToolbox :
-        </div>
-        <ol style="padding-left: 18px; line-height: 2;">
-          <li>Ouvrez le <strong>Formulaire 2 (Suivi Opener)</strong></li>
-          <li>Cliquez sur <strong>Settings</strong> (icône engrenage)</li>
-          <li>Onglet <strong>Media</strong></li>
-          <li>Cliquez <strong>"Add file"</strong> → <strong>"From URL"</strong></li>
-          <li>Collez l'URL ci-dessus, nommez le fichier <code>pull_marchand.csv</code></li>
-          <li>Sauvegardez &amp; re-déployez le formulaire</li>
-        </ol>
-      </div>
-
-      {% if not csv_token_ok %}
-      <div class="alert alert-warning mt-2" style="font-size: .8rem; border-radius: 8px;">
-        <i class="bi bi-exclamation-triangle-fill me-1"></i>
-        <strong>Recommandé :</strong> définissez <code>CSV_API_TOKEN</code> dans votre <code>.env</code>
-        pour sécuriser cet endpoint.
-        <br><code style="font-size:.75rem;">python -c "import secrets; print(secrets.token_urlsafe(32))"</code>
-      </div>
-      {% endif %}
+      <a href="{% url 'download_pull_csv' %}"
+         class="btn-export w-100"
+         style="justify-content:center;padding:13px;text-decoration:none;display:flex;gap:8px;align-items:center;font-size:.95rem;">
+        <i class="bi bi-download"></i>
+        <strong>Télécharger pull_marchand.csv</strong>
+      </a>
+      <p style="font-size:.74rem;color:#999;margin-top:10px;text-align:center;">
+        Durée : ~30–60 secondes ({% if csv_lines %}{{ csv_lines }} marchands{% else %}10 000+ marchands{% endif %})
+      </p>
     </div>
   </div>
 
-  <!-- URL Webhook pour KoboToolbox REST Services -->
-  <div class="col-12 col-lg-6">
-    <div class="table-card h-100">
-      <div class="table-title mb-3">
-        <i class="bi bi-lightning-fill me-1"></i>Webhook URL — REST Services (Formulaire 1)
+  <!-- Étape 2 -->
+  <div class="col-12 col-md-4">
+    <div class="chart-card h-100" style="border-top: 4px solid var(--yas-yellow);">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+        <div style="width:40px;height:40px;border-radius:50%;background:var(--yas-yellow);
+                    display:flex;align-items:center;justify-content:center;
+                    color:var(--mixx-blue);font-weight:800;font-size:1.1rem;flex-shrink:0;">2</div>
+        <strong style="color:var(--mixx-blue);">Ouvrir KoboToolbox</strong>
       </div>
-      <p style="font-size:.83rem; color:#555; margin-bottom:14px;">
-        Configurez ce webhook dans KoboToolbox sur le <strong>Formulaire 1 (Marchands)</strong>.
-        À chaque nouvelle soumission, Django régénère et sert immédiatement le CSV mis à jour.
+      <p style="font-size:.84rem;color:#555;margin-bottom:14px;">
+        Rendez-vous sur le <strong>Formulaire 2 — Suivi Création Marchand</strong> dans KoboToolbox.
       </p>
+      <ol style="font-size:.82rem;color:#555;padding-left:18px;line-height:2.1;">
+        <li>Cliquer sur <strong>Paramètres</strong> (⚙)</li>
+        <li>Onglet <strong>Média</strong></li>
+        <li>Si <code>pull_marchand.csv</code> existe déjà → le supprimer</li>
+        <li>Cliquer <strong>"Glissez et déposez"</strong></li>
+        <li>Sélectionner le fichier téléchargé à l'étape 1</li>
+      </ol>
+      <a href="https://kf.kobotoolbox.org/#/forms/{{ kobo_opener_uid }}/settings/media"
+         target="_blank" rel="noopener"
+         style="display:inline-flex;align-items:center;gap:6px;font-size:.8rem;
+                color:var(--mixx-blue);font-weight:600;text-decoration:none;">
+        <i class="bi bi-box-arrow-up-right"></i> Ouvrir les médias dans KoboToolbox
+      </a>
+    </div>
+  </div>
 
-      <!-- URL webhook -->
-      <div style="background: var(--bg-light); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px;">
-        <div style="font-size: .72rem; font-weight: 700; text-transform: uppercase;
-                    letter-spacing: .08em; color: #aaa; margin-bottom: 6px;">URL Webhook</div>
-        <div style="display: flex; align-items: center; gap: 8px;">
-          <code id="webhookUrl" style="font-size: .78rem; flex: 1; word-break: break-all;
-                background: white; padding: 8px 12px; border-radius: 7px;
-                border: 1.5px solid #dde; color: var(--mixx-blue);">
-            {{ request.scheme }}://{{ request.get_host }}/sync/webhook/
-          </code>
-          <button onclick="copyUrl('webhookUrl')" title="Copier"
-                  style="background: var(--mixx-blue); color: var(--yas-yellow); border: none;
-                         border-radius: 8px; padding: 8px 12px; cursor: pointer; flex-shrink: 0;
-                         font-size: .9rem;">
-            <i class="bi bi-clipboard" id="iconWhCopy"></i>
-          </button>
+  <!-- Étape 3 -->
+  <div class="col-12 col-md-4">
+    <div class="chart-card h-100" style="border-top: 4px solid #28c76f;">
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px;">
+        <div style="width:40px;height:40px;border-radius:50%;background:#28c76f;
+                    display:flex;align-items:center;justify-content:center;
+                    color:white;font-weight:800;font-size:1.1rem;flex-shrink:0;">3</div>
+        <strong style="color:var(--mixx-blue);">Redéployer le formulaire</strong>
+      </div>
+      <p style="font-size:.84rem;color:#555;margin-bottom:14px;">
+        Après l'upload du fichier, KoboToolbox affiche un bandeau orange.
+      </p>
+      <div style="background:#f0f9f4;border-radius:10px;padding:12px 14px;margin-bottom:12px;">
+        <div style="font-size:.8rem;color:#28c76f;font-weight:600;margin-bottom:6px;">
+          <i class="bi bi-check-circle-fill me-1"></i>Redéployer le formulaire
         </div>
+        <p style="font-size:.78rem;color:#555;margin:0;">
+          Cliquer sur le bouton <strong>"Redéployer"</strong> dans KoboToolbox pour
+          que les enquêteurs téléchargent le nouveau CSV lors de leur prochaine synchronisation.
+        </p>
       </div>
-
-      <!-- Guide étapes -->
-      <div style="font-size: .8rem; color: #666;">
-        <div style="font-weight: 700; color: var(--mixx-blue); margin-bottom: 8px;">
-          Étapes dans KoboToolbox :
-        </div>
-        <ol style="padding-left: 18px; line-height: 2;">
-          <li>Ouvrez le <strong>Formulaire 1 (Marchands)</strong></li>
-          <li>Cliquez <strong>Settings</strong> → <strong>REST Services</strong></li>
-          <li>Cliquez <strong>"+ Add service"</strong></li>
-          <li>Collez l'URL webhook ci-dessus, méthode <strong>POST</strong></li>
-          <li>Ajoutez un en-tête personnalisé :
-            <br>Nom : <code>X-Webhook-Secret</code>
-            <br>Valeur : <em>(votre <code>KOBO_WEBHOOK_SECRET</code>)</em>
-          </li>
-          <li>Sauvegardez</li>
-        </ol>
+      <div style="background:#e8f4fd;border-radius:10px;padding:10px 14px;">
+        <p style="font-size:.78rem;color:#555;margin:0;">
+          <i class="bi bi-info-circle me-1" style="color:var(--mixx-blue);"></i>
+          Les enquêteurs doivent <strong>synchroniser KoboCollect</strong> pour récupérer le nouveau fichier.
+        </p>
       </div>
-
-      {% if not webhook_ok %}
-      <div class="alert alert-warning mt-2" style="font-size: .8rem; border-radius: 8px;">
-        <i class="bi bi-exclamation-triangle-fill me-1"></i>
-        Définissez <code>KOBO_WEBHOOK_SECRET</code> dans <code>.env</code> pour sécuriser le webhook.
-      </div>
-      {% endif %}
     </div>
   </div>
 </div>
 
-<!-- ══════════════════════════════════════════════════════════
-     PANNEAU BAS : infos CSV + sync manuel
-══════════════════════════════════════════════════════════════ -->
-<div class="row g-3">
-  <div class="col-12 col-lg-7">
+<!-- ══════════ ÉTAT DU FICHIER LOCAL ══════════ -->
+<div class="row g-3 mb-4">
+  <div class="col-12 col-lg-6">
     <div class="table-card">
-      <div class="table-title mb-3"><i class="bi bi-info-circle me-1"></i>État du fichier CSV</div>
-      <table class="table table-borderless" style="font-size:.86rem;">
+      <div class="table-title mb-3">
+        <i class="bi bi-hdd me-1"></i>Dernier CSV généré
+      </div>
+      <table class="table table-borderless mb-0" style="font-size:.86rem;">
         <tbody>
           <tr>
-            <td style="color:#888; width:180px;">Fichier local</td>
-            <td><code style="font-size:.76rem; background:#f0f2fa; padding:2px 8px; border-radius:5px;">{{ csv_path }}</code></td>
+            <td style="color:#888;width:160px;">Statut</td>
+            <td>
+              {% if csv_exists %}
+                <span class="badge bg-success">Présent</span>
+              {% else %}
+                <span class="badge bg-secondary">Pas encore généré</span>
+              {% endif %}
+            </td>
           </tr>
           <tr>
-            <td style="color:#888;">Statut</td>
-            <td>{% if csv_exists %}<span class="badge bg-success">Présent</span>{% else %}<span class="badge bg-danger">Absent — lancez un sync</span>{% endif %}</td>
+            <td style="color:#888;">Marchands</td>
+            <td><strong style="color:var(--mixx-blue);">{{ csv_lines|default:"—" }}</strong></td>
           </tr>
           <tr>
-            <td style="color:#888;">Dernière modification</td>
+            <td style="color:#888;">Généré le</td>
             <td>{{ csv_mtime|default:"—" }}</td>
-          </tr>
-          <tr>
-            <td style="color:#888;">Lignes (marchands)</td>
-            <td><strong style="color:var(--mixx-blue);">{{ csv_lines|default:"0" }}</strong></td>
-          </tr>
-          <tr>
-            <td style="color:#888;">Prochain sync auto</td>
-            <td>{% if job_info %}{{ job_info.next_run }}{% else %}Scheduler inactif{% endif %}</td>
           </tr>
         </tbody>
       </table>
+
+      {% if csv_exists %}
+      <div class="mt-3">
+        <a href="{% url 'download_pull_csv' %}"
+           style="display:inline-flex;align-items:center;gap:6px;font-size:.82rem;
+                  color:var(--mixx-blue);font-weight:600;text-decoration:none;">
+          <i class="bi bi-download"></i> Retélécharger le CSV
+        </a>
+      </div>
+      {% endif %}
     </div>
   </div>
 
-  <div class="col-12 col-lg-5">
-    <div class="table-card h-100">
-      <div class="table-title mb-3"><i class="bi bi-play-circle me-1"></i>Sync manuel</div>
-      <p style="font-size:.84rem; color:#666; margin-bottom:16px;">
-        Régénère le CSV et l'upload sur KoboToolbox immédiatement.
-      </p>
-      <button class="btn-export w-100" id="btnSyncMain" onclick="triggerSync()"
-              style="justify-content:center; padding:12px;">
-        <i class="bi bi-arrow-repeat me-1"></i> Lancer le sync maintenant
-      </button>
-      <div id="syncResult" class="mt-3" style="display:none;"></div>
+  <!-- Fréquence recommandée -->
+  <div class="col-12 col-lg-6">
+    <div class="table-card h-100" style="background:linear-gradient(135deg,#f8f9ff,#eef0fb);">
+      <div class="table-title mb-3">
+        <i class="bi bi-calendar-check me-1"></i>Quand mettre à jour le CSV ?
+      </div>
+      <ul style="font-size:.84rem;color:#555;padding-left:18px;line-height:2.2;margin:0;">
+        <li>Après chaque <strong>campagne d'enregistrement</strong> de nouveaux marchands</li>
+        <li>Avant une <strong>sortie terrain</strong> des openers</li>
+        <li>Si des marchands signalent des <strong>données manquantes</strong> dans le formulaire Suivi</li>
+      </ul>
+      <div style="margin-top:16px;padding:10px 14px;background:rgba(255,192,0,.1);
+                  border-radius:8px;border-left:3px solid var(--yas-yellow);">
+        <p style="font-size:.78rem;color:#666;margin:0;">
+          <strong>Conseil :</strong> générez et uploadez le CSV <strong>une fois par semaine</strong>
+          pour que les nouvelles inscriptions soient disponibles dans le Formulaire 2.
+        </p>
+      </div>
     </div>
   </div>
 </div>
+
 {% endblock %}
 
 {% block extra_js %}
 <script>
-function copyUrl(elementId) {
-  const el   = document.getElementById(elementId);
-  const text = el.textContent.trim();
-  const iconMap = { csvUrl: 'iconCsvCopy', webhookUrl: 'iconWhCopy' };
-  const iconId  = iconMap[elementId];
-  navigator.clipboard.writeText(text).then(() => {
-    const ic = document.getElementById(iconId);
-    if (ic) { ic.className = 'bi bi-clipboard-check'; setTimeout(() => { ic.className = 'bi bi-clipboard'; }, 2000); }
-  }).catch(() => {
-    // Fallback select
-    const range = document.createRange();
-    range.selectNode(el);
-    window.getSelection().removeAllRanges();
-    window.getSelection().addRange(range);
-  });
-}
-
-function triggerSync() {
-  const btns = ['btnSyncTop', 'btnSyncMain'].map(id => document.getElementById(id)).filter(Boolean);
-  btns.forEach(b => { b.disabled = true; b.innerHTML = '<i class="bi bi-arrow-repeat spin me-1"></i> Sync en cours…'; });
-  const resultDiv = document.getElementById('syncResult');
-  if (resultDiv) resultDiv.style.display = 'none';
-
-  fetch("{% url 'sync_trigger' %}", {
-    method: 'POST',
-    headers: { 'X-CSRFToken': '{{ csrf_token }}', 'Content-Type': 'application/json' },
-  })
-  .then(r => r.json())
-  .then(data => {
-    btns.forEach(b => { b.disabled = false; b.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i> Lancer le sync maintenant'; });
-    if (resultDiv) {
-      const ok = data.status === 'success';
-      resultDiv.style.display = 'block';
-      resultDiv.innerHTML = `
-        <div class="alert alert-${ok ? 'success' : 'warning'}" style="font-size:.84rem; border-radius:10px; margin:0;">
-          <i class="bi bi-${ok ? 'check-circle-fill' : 'exclamation-triangle-fill'} me-1"></i>
-          ${ok
-            ? `Sync OK · <strong>${data.records}</strong> marchands · Upload Kobo : ${data.uploaded ? '✓ OK' : '✗ Échoué'} · ${data.elapsed}s`
-            : data.message || 'Sync terminé avec avertissements.'
-          }
-        </div>`;
-      if (ok) setTimeout(() => location.reload(), 2800);
-    }
-  })
-  .catch(err => {
-    btns.forEach(b => { b.disabled = false; b.innerHTML = '<i class="bi bi-arrow-repeat me-1"></i> Lancer le sync maintenant'; });
-    if (resultDiv) {
-      resultDiv.style.display = 'block';
-      resultDiv.innerHTML = `<div class="alert alert-danger" style="font-size:.84rem; border-radius:10px; margin:0;">Erreur : ${err}</div>`;
-    }
-  });
-}
+// Feedback visuel pendant le téléchargement
+document.querySelector('a[href*="telecharger"]')?.addEventListener('click', function() {
+  const btn = this;
+  const orig = btn.innerHTML;
+  btn.innerHTML = '<i class="bi bi-hourglass-split me-1"></i> Génération en cours (~60s)…';
+  btn.style.opacity = '0.7';
+  setTimeout(() => {
+    btn.innerHTML = orig;
+    btn.style.opacity = '1';
+  }, 70000);
+});
 </script>
-<style>
-@keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-.spin { display:inline-block; animation: spin .8s linear infinite; }
-</style>
 {% endblock %}
