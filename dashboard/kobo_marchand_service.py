@@ -90,15 +90,59 @@ def _decode_gps(sub):
     return None, None
 
 
+_CACHE_WARMING = 'kobo_marchand_warming'  # verrou anti-doublon de fetch
+
+
+def is_cache_ready():
+    """Vrai si les données marchands sont disponibles dans le cache."""
+    try:
+        return cache.get(_CACHE_DATA) is not None
+    except Exception:
+        return False
+
+
+def start_background_fetch():
+    """
+    Lance fetch_submissions() dans un thread daemon si le cache est vide
+    et qu'aucun fetch n'est déjà en cours. Retourne immédiatement.
+    """
+    import threading
+    try:
+        if cache.get(_CACHE_DATA) is not None:
+            return  # déjà en cache
+        if cache.get(_CACHE_WARMING):
+            return  # fetch déjà lancé par une autre requête
+        cache.set(_CACHE_WARMING, True, timeout=300)  # verrou 5 min max
+    except Exception:
+        pass
+
+    def _worker():
+        try:
+            fetch_submissions()
+        except Exception as e:
+            logger.error("Marchand : erreur fetch arrière-plan : %s", e)
+        finally:
+            try:
+                cache.delete(_CACHE_WARMING)
+            except Exception:
+                pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+    logger.info("Marchand : fetch en arrière-plan démarré.")
+
+
 def fetch_submissions(limit=15000):
     # ── Retourner depuis le cache si disponible ────────────────
-    cached = cache.get(_CACHE_DATA)
-    if cached is not None:
-        logger.info("Marchand : %d soumissions depuis le cache.", len(cached))
-        return cached
+    try:
+        cached = cache.get(_CACHE_DATA)
+        if cached is not None:
+            logger.info("Marchand : %d soumissions depuis le cache.", len(cached))
+            return cached
+    except Exception as e:
+        logger.warning("Marchand : cache indisponible (%s) — appel API direct.", e)
 
     # ── Appel API KoBoToolbox ──────────────────────────────────
-    logger.info("Marchand : cache absent — appel API KoBoToolbox en cours…")
+    logger.info("Marchand : appel API KoBoToolbox en cours…")
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_MARCHAND_ASSET_UID
     if not settings.KOBO_API_TOKEN:
@@ -122,7 +166,7 @@ def fetch_submissions(limit=15000):
             resp.raise_for_status()
             data = resp.json()
             results.extend(data.get('results', []))
-            url = data.get('next')  # pagination automatique
+            url = data.get('next')
             if len(results) >= limit:
                 break
         except requests.exceptions.ConnectionError:
@@ -136,24 +180,34 @@ def fetch_submissions(limit=15000):
 
     # ── Mettre en cache ────────────────────────────────────────
     if results:
-        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 1800)
-        now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
-        cache.set(_CACHE_DATA, results, timeout=timeout)
-        cache.set(_CACHE_TIME, now_str,  timeout=timeout + 86400)
+        try:
+            timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 1800)
+            now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
+            cache.set(_CACHE_DATA, results, timeout=timeout)
+            cache.set(_CACHE_TIME, now_str,  timeout=timeout + 86400)
+        except Exception as e:
+            logger.warning("Marchand : impossible de mettre en cache : %s", e)
 
     return results
 
 
 def get_cache_timestamp():
     """Retourne l'horodatage de la dernière mise en cache (str ou None)."""
-    return cache.get(_CACHE_TIME)
+    try:
+        return cache.get(_CACHE_TIME)
+    except Exception:
+        return None
 
 
 def invalidate_cache():
     """Supprime les données marchands du cache (appelé après chaque sync)."""
-    cache.delete(_CACHE_DATA)
-    cache.delete(_CACHE_TIME)
-    logger.info("Cache marchand invalidé.")
+    try:
+        cache.delete(_CACHE_DATA)
+        cache.delete(_CACHE_TIME)
+        cache.delete(_CACHE_WARMING)
+        logger.info("Cache marchand invalidé.")
+    except Exception as e:
+        logger.warning("Cache marchand : erreur invalidation : %s", e)
 
 
 def normalize(submissions):

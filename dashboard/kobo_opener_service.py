@@ -14,8 +14,9 @@ from django.core.cache import cache
 logger = logging.getLogger('dashboard')
 
 # ── Clés de cache ──────────────────────────────────────────────
-_CACHE_DATA = 'kobo_opener_submissions'
-_CACHE_TIME = 'kobo_opener_cached_at'
+_CACHE_DATA    = 'kobo_opener_submissions'
+_CACHE_TIME    = 'kobo_opener_cached_at'
+_CACHE_WARMING = 'kobo_opener_warming'
 
 HEADERS = lambda: {
     'Authorization': f"Token {settings.KOBO_API_TOKEN}",
@@ -52,15 +53,53 @@ def _decode_gps_field(raw):
     return None, None
 
 
+def is_cache_ready():
+    """Vrai si les données openers sont disponibles dans le cache."""
+    try:
+        return cache.get(_CACHE_DATA) is not None
+    except Exception:
+        return False
+
+
+def start_background_fetch():
+    """Lance fetch_submissions() en arrière-plan si cache vide et pas en cours."""
+    import threading
+    try:
+        if cache.get(_CACHE_DATA) is not None:
+            return
+        if cache.get(_CACHE_WARMING):
+            return
+        cache.set(_CACHE_WARMING, True, timeout=300)
+    except Exception:
+        pass
+
+    def _worker():
+        try:
+            fetch_submissions()
+        except Exception as e:
+            logger.error("Opener : erreur fetch arrière-plan : %s", e)
+        finally:
+            try:
+                cache.delete(_CACHE_WARMING)
+            except Exception:
+                pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+    logger.info("Opener : fetch en arrière-plan démarré.")
+
+
 def fetch_submissions(limit=15000):
     # ── Retourner depuis le cache si disponible ────────────────
-    cached = cache.get(_CACHE_DATA)
-    if cached is not None:
-        logger.info("Opener : %d soumissions depuis le cache.", len(cached))
-        return cached
+    try:
+        cached = cache.get(_CACHE_DATA)
+        if cached is not None:
+            logger.info("Opener : %d soumissions depuis le cache.", len(cached))
+            return cached
+    except Exception as e:
+        logger.warning("Opener : cache indisponible (%s) — appel API direct.", e)
 
     # ── Appel API KoBoToolbox ──────────────────────────────────
-    logger.info("Opener : cache absent — appel API KoBoToolbox en cours…")
+    logger.info("Opener : appel API KoBoToolbox en cours…")
     base = settings.KOBO_BASE_URL.rstrip('/')
     uid  = settings.KOBO_OPENER_ASSET_UID
     if not settings.KOBO_API_TOKEN:
@@ -98,24 +137,34 @@ def fetch_submissions(limit=15000):
 
     # ── Mettre en cache ────────────────────────────────────────
     if results:
-        timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 1800)
-        now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
-        cache.set(_CACHE_DATA, results, timeout=timeout)
-        cache.set(_CACHE_TIME, now_str,  timeout=timeout + 86400)
+        try:
+            timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 1800)
+            now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
+            cache.set(_CACHE_DATA, results, timeout=timeout)
+            cache.set(_CACHE_TIME, now_str,  timeout=timeout + 86400)
+        except Exception as e:
+            logger.warning("Opener : impossible de mettre en cache : %s", e)
 
     return results
 
 
 def get_cache_timestamp():
     """Retourne l'horodatage de la dernière mise en cache (str ou None)."""
-    return cache.get(_CACHE_TIME)
+    try:
+        return cache.get(_CACHE_TIME)
+    except Exception:
+        return None
 
 
 def invalidate_cache():
     """Supprime les données openers du cache (appelé après chaque sync)."""
-    cache.delete(_CACHE_DATA)
-    cache.delete(_CACHE_TIME)
-    logger.info("Cache opener invalidé.")
+    try:
+        cache.delete(_CACHE_DATA)
+        cache.delete(_CACHE_TIME)
+        cache.delete(_CACHE_WARMING)
+        logger.info("Cache opener invalidé.")
+    except Exception as e:
+        logger.warning("Cache opener : erreur invalidation : %s", e)
 
 
 def normalize(submissions):

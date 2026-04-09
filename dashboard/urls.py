@@ -25,6 +25,9 @@ urlpatterns = [
     # À mettre dans KoboToolbox médias : /api/pull-marchand-csv/?token=XXXXX
     path('api/pull-marchand-csv/',  views.serve_pull_csv,      name='serve_pull_csv'),
 
+    # ── Statut cache (polling page de chargement) ─────────────────
+    path('api/cache-status/',       views.cache_status,        name='cache_status'),
+
     # ── Diagnostic API ────────────────────────────────────────────
     path('api/diagnostic/',         views.kobo_diagnostic,     name='kobo_diagnostic'),
 

@@ -17,6 +17,8 @@ from .kobo_marchand_service import (
     normalize as normalize_marchands,
     compute_kpis as kpis_marchands,
     get_cache_timestamp as marchand_cache_ts,
+    is_cache_ready as marchand_cache_ready,
+    start_background_fetch as marchand_bg_fetch,
     LABELS as LABELS_MARCHAND,
 )
 from .kobo_opener_service import (
@@ -24,6 +26,8 @@ from .kobo_opener_service import (
     normalize as normalize_openers,
     compute_kpis as kpis_openers,
     get_cache_timestamp as opener_cache_ts,
+    is_cache_ready as opener_cache_ready,
+    start_background_fetch as opener_bg_fetch,
     LABELS as LABELS_OPENER,
 )
 # Colonnes export Excel Opener (correspond aux clés de normalize_openers)
@@ -58,6 +62,15 @@ def custom_logout(request):
 
 @login_required
 def dashboard_marchand(request):
+    # Cache vide → lancer le fetch en arrière-plan + afficher page d'attente
+    if not marchand_cache_ready():
+        marchand_bg_fetch()
+        return render(request, 'dashboard/loading.html', {
+            'page_title':  'Marchands',
+            'poll_url':    '/api/cache-status/?type=marchand',
+            'redirect_url': request.path,
+        })
+
     submissions = fetch_marchands()
     rows        = normalize_marchands(submissions)
     kpis        = kpis_marchands(rows)
@@ -66,7 +79,6 @@ def dashboard_marchand(request):
         'kpis':            kpis,
         'nb_rows':         len(rows),
         'cache_at':        marchand_cache_ts(),
-        # JSON pour Chart.js
         'region_labels_j': json.dumps(kpis['region_labels']),
         'region_values_j': json.dumps(kpis['region_values']),
         'type_labels_j':   json.dumps(list(kpis['types'].keys())),
@@ -109,6 +121,15 @@ def export_marchand_xlsx(request):
 
 @login_required
 def dashboard_opener(request):
+    # Cache vide → lancer le fetch en arrière-plan + afficher page d'attente
+    if not opener_cache_ready():
+        opener_bg_fetch()
+        return render(request, 'dashboard/loading.html', {
+            'page_title':   'Suivi Opener',
+            'poll_url':     '/api/cache-status/?type=opener',
+            'redirect_url':  request.path,
+        })
+
     submissions = fetch_openers()
     rows        = normalize_openers(submissions)
     kpis        = kpis_openers(rows)
@@ -159,6 +180,14 @@ def export_opener_xlsx(request):
 @login_required
 def carto_marchand(request):
     """Carte Leaflet : points GPS individuels de chaque marchand."""
+    if not marchand_cache_ready():
+        marchand_bg_fetch()
+        return render(request, 'dashboard/loading.html', {
+            'page_title':   'Carte Marchands',
+            'poll_url':     '/api/cache-status/?type=marchand',
+            'redirect_url':  request.path,
+        })
+
     submissions = fetch_marchands()
     rows        = normalize_marchands(submissions)
 
@@ -252,6 +281,21 @@ def serve_pull_csv(request):
     response['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     response['X-Content-Type-Options'] = 'nosniff'
     return response
+
+
+@login_required
+def cache_status(request):
+    """
+    Polling endpoint utilisé par la page de chargement.
+    GET /api/cache-status/?type=marchand|opener
+    Retourne {"ready": true} quand le cache est disponible.
+    """
+    cache_type = request.GET.get('type', 'marchand')
+    if cache_type == 'opener':
+        ready = opener_cache_ready()
+    else:
+        ready = marchand_cache_ready()
+    return JsonResponse({'ready': ready})
 
 
 @login_required

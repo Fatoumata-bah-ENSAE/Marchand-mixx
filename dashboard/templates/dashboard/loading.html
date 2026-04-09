@@ -1,0 +1,252 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Chargement — Mixx Dashboard</title>
+  <link rel="icon" type="image/png" href="{% static 'img/logo_mixx.png' %}"/>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --mixx-blue:   #1B1464;
+      --mixx-blue2:  #2D2391;
+      --yas-yellow:  #FFC000;
+      --bg:          #F0F2FA;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Poppins', sans-serif;
+      background: var(--bg);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 0;
+    }
+
+    .card {
+      background: #fff;
+      border-radius: 20px;
+      padding: 48px 56px;
+      text-align: center;
+      box-shadow: 0 8px 40px rgba(27,20,100,.12);
+      max-width: 480px;
+      width: 90%;
+    }
+
+    /* Logo */
+    .logo-wrap {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 32px;
+    }
+    .logo-wrap img { height: 48px; }
+    .logo-text { text-align: left; }
+    .logo-text .brand { font-size: 1.4rem; font-weight: 800; color: var(--mixx-blue); letter-spacing: -.5px; }
+    .logo-text .sub   { font-size: .75rem; color: #888; font-weight: 500; }
+
+    /* Spinner */
+    .spinner-ring {
+      width: 72px; height: 72px;
+      border: 6px solid #e8eaf6;
+      border-top-color: var(--yas-yellow);
+      border-right-color: var(--mixx-blue);
+      border-radius: 50%;
+      animation: spin .9s linear infinite;
+      margin: 0 auto 28px;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    h2 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      color: var(--mixx-blue);
+      margin-bottom: 10px;
+    }
+    .subtitle {
+      font-size: .88rem;
+      color: #666;
+      line-height: 1.6;
+      margin-bottom: 28px;
+    }
+
+    /* Barre de progression */
+    .progress-wrap {
+      background: #e8eaf6;
+      border-radius: 99px;
+      height: 6px;
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+    .progress-bar {
+      height: 100%;
+      background: linear-gradient(90deg, var(--mixx-blue), var(--yas-yellow));
+      border-radius: 99px;
+      width: 5%;
+      transition: width .6s ease;
+    }
+
+    .status-text {
+      font-size: .8rem;
+      color: #999;
+      font-weight: 500;
+    }
+    .status-text span { color: var(--mixx-blue); font-weight: 600; }
+
+    /* Étapes */
+    .steps {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      margin-top: 28px;
+      padding-top: 24px;
+      border-top: 1px solid #f0f0f0;
+    }
+    .step { text-align: center; }
+    .step-icon {
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      background: #f0f2fa;
+      display: flex; align-items: center; justify-content: center;
+      margin: 0 auto 6px;
+      font-size: 1rem;
+      transition: background .4s, color .4s;
+    }
+    .step-icon.active { background: var(--mixx-blue); color: #fff; }
+    .step-icon.done   { background: #22c55e;           color: #fff; }
+    .step-label { font-size: .7rem; color: #999; font-weight: 500; }
+  </style>
+</head>
+<body>
+
+<div class="card">
+  <!-- Logo -->
+  <div class="logo-wrap">
+    <img src="{% static 'img/logo_mixx.png' %}" alt="Mixx" onerror="this.style.display='none'"/>
+    <div class="logo-text">
+      <div class="brand">mixx</div>
+      <div class="sub">by YAS · Dashboard</div>
+    </div>
+  </div>
+
+  <!-- Spinner -->
+  <div class="spinner-ring"></div>
+
+  <h2>Chargement des données — {{ page_title }}</h2>
+  <p class="subtitle">
+    Récupération en cours depuis KoboToolbox.<br>
+    Cette opération prend environ <strong>60–90 secondes</strong> la première fois.<br>
+    Les chargements suivants seront <strong>instantanés</strong> grâce au cache.
+  </p>
+
+  <!-- Barre de progression animée -->
+  <div class="progress-wrap">
+    <div class="progress-bar" id="progressBar"></div>
+  </div>
+  <p class="status-text">
+    <span id="statusLabel">Connexion à KoboToolbox…</span>
+    &nbsp;·&nbsp; <span id="elapsed">0</span>s
+  </p>
+
+  <!-- Étapes visuelles -->
+  <div class="steps">
+    <div class="step">
+      <div class="step-icon active" id="step1">🌐</div>
+      <div class="step-label">Connexion</div>
+    </div>
+    <div class="step">
+      <div class="step-icon" id="step2">📥</div>
+      <div class="step-label">Téléchargement</div>
+    </div>
+    <div class="step">
+      <div class="step-icon" id="step3">💾</div>
+      <div class="step-label">Mise en cache</div>
+    </div>
+    <div class="step">
+      <div class="step-icon" id="step4">✅</div>
+      <div class="step-label">Prêt</div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const POLL_URL    = "{{ poll_url }}";
+  const REDIRECT_TO = "{{ redirect_url }}";
+  const POLL_INTERVAL_MS = 3000;   // vérifie toutes les 3 secondes
+
+  let elapsed = 0;
+  let pollCount = 0;
+
+  const bar     = document.getElementById('progressBar');
+  const label   = document.getElementById('statusLabel');
+  const elapsedEl = document.getElementById('elapsed');
+
+  // Messages et étapes selon le temps écoulé
+  const phases = [
+    { at:  0, pct:  5, msg: 'Connexion à KoboToolbox…',       step: 1 },
+    { at:  5, pct: 15, msg: 'Authentification…',               step: 1 },
+    { at: 10, pct: 25, msg: 'Téléchargement des données…',     step: 2 },
+    { at: 20, pct: 40, msg: 'Pagination en cours…',            step: 2 },
+    { at: 35, pct: 55, msg: 'Traitement des enregistrements…', step: 2 },
+    { at: 50, pct: 68, msg: 'Normalisation des champs…',       step: 3 },
+    { at: 65, pct: 78, msg: 'Mise en cache dans la base…',     step: 3 },
+    { at: 80, pct: 88, msg: 'Finalisation…',                   step: 3 },
+    { at: 95, pct: 94, msg: 'Presque prêt…',                   step: 3 },
+  ];
+
+  function setStep(active) {
+    for (let i = 1; i <= 4; i++) {
+      const el = document.getElementById('step' + i);
+      el.classList.remove('active', 'done');
+      if (i < active)  el.classList.add('done');
+      if (i === active) el.classList.add('active');
+    }
+  }
+
+  function updateProgress() {
+    const phase = [...phases].reverse().find(p => elapsed >= p.at) || phases[0];
+    bar.style.width   = phase.pct + '%';
+    label.textContent = phase.msg;
+    setStep(phase.step);
+    elapsedEl.textContent = elapsed;
+  }
+
+  // Ticker secondes
+  const ticker = setInterval(() => {
+    elapsed++;
+    updateProgress();
+  }, 1000);
+
+  // Polling statut cache
+  function poll() {
+    pollCount++;
+    fetch(POLL_URL)
+      .then(r => r.json())
+      .then(data => {
+        if (data.ready) {
+          // Cache prêt → animation finale + redirection
+          clearInterval(ticker);
+          bar.style.width = '100%';
+          label.textContent = 'Données prêtes !';
+          setStep(4);
+          document.getElementById('step4').classList.add('done');
+          setTimeout(() => { window.location.href = REDIRECT_TO; }, 600);
+        } else {
+          setTimeout(poll, POLL_INTERVAL_MS);
+        }
+      })
+      .catch(() => {
+        // Erreur réseau transitoire — réessayer
+        setTimeout(poll, POLL_INTERVAL_MS);
+      });
+  }
+
+  // Démarrer le polling après 2 secondes
+  setTimeout(poll, 2000);
+</script>
+</body>
+</html>
