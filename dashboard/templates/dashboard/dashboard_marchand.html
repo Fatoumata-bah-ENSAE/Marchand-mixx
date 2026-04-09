@@ -1,0 +1,339 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block title %}Dashboard Marchands — Mixx{% endblock %}
+
+{% block page_title %}Dashboard Marchands{% endblock %}
+
+{% block topbar_actions %}
+<button class="btn-refresh" onclick="location.reload()">
+  <i class="bi bi-arrow-clockwise"></i> Actualiser
+</button>
+<a href="{% url 'export_marchand' %}" class="btn-export">
+  <i class="bi bi-file-earmark-excel"></i> Exporter XLSX
+</a>
+{% endblock %}
+
+{% block content %}
+<!-- ── En-tête de page ───────────────────────────────────────── -->
+<div class="page-header d-flex align-items-start justify-content-between flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-shop me-2" style="color:var(--yas-yellow);"></i>Enregistrement Marchands</h1>
+    <p>Formulaire 1 — Données collectées via KoBoToolbox &bull;
+      <strong style="color:var(--mixx-blue);">{{ nb_rows }}</strong> enregistrements</p>
+  </div>
+  <a href="{% url 'carto_marchand' %}" class="btn-export" style="background:var(--mixx-purple);">
+    <i class="bi bi-pin-map-fill"></i> Voir la carte
+  </a>
+</div>
+
+<!-- ── KPI Cards ─────────────────────────────────────────────── -->
+<div id="section-kpis" class="row g-3 mb-4">
+  <!-- Total -->
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card">
+      <div class="kpi-icon blue"><i class="bi bi-shop"></i></div>
+      <div class="kpi-value">{{ kpis.total }}</div>
+      <div class="kpi-label">Total marchands</div>
+    </div>
+  </div>
+  <!-- Avec GPS -->
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card green">
+      <div class="kpi-icon green"><i class="bi bi-geo-alt-fill"></i></div>
+      <div class="kpi-value">{{ kpis.avec_gps }}</div>
+      <div class="kpi-label">Avec GPS</div>
+      <span class="kpi-badge up">{{ kpis.taux_gps }}%</span>
+    </div>
+  </div>
+  <!-- Sans GPS -->
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card orange">
+      <div class="kpi-icon orange"><i class="bi bi-geo-alt"></i></div>
+      <div class="kpi-value">{{ kpis.sans_gps }}</div>
+      <div class="kpi-label">Sans GPS</div>
+    </div>
+  </div>
+  <!-- Régions -->
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card yellow">
+      <div class="kpi-icon yellow"><i class="bi bi-map"></i></div>
+      <div class="kpi-value">{{ kpis.nb_regions }}</div>
+      <div class="kpi-label">Régions couvertes</div>
+    </div>
+  </div>
+  <!-- Équipes -->
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card purple">
+      <div class="kpi-icon purple"><i class="bi bi-people-fill"></i></div>
+      <div class="kpi-value">{{ kpis.nb_equipes }}</div>
+      <div class="kpi-label">Équipes</div>
+    </div>
+  </div>
+  <!-- Types de structures -->
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card teal">
+      <div class="kpi-icon teal"><i class="bi bi-grid-3x3-gap-fill"></i></div>
+      <div class="kpi-value">{{ kpis.types|length }}</div>
+      <div class="kpi-label">Types de structure</div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Graphiques ─────────────────────────────────────────────── -->
+<div id="section-charts" class="row g-3 mb-4">
+
+  <!-- Marchands par région (bar) -->
+  <div class="col-12 col-lg-6">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-bar-chart-fill me-1"></i>Marchands par région</div>
+      <canvas id="chartRegion" height="230"></canvas>
+    </div>
+  </div>
+
+  <!-- Évolution mensuelle (line) -->
+  <div class="col-12 col-lg-6">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-graph-up me-1"></i>Évolution mensuelle des remontées</div>
+      <canvas id="chartMois" height="230"></canvas>
+    </div>
+  </div>
+
+  <!-- Type de structure (doughnut) -->
+  <div class="col-12 col-md-6 col-lg-4">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-pie-chart-fill me-1"></i>Type de structure</div>
+      <canvas id="chartType" height="240"></canvas>
+    </div>
+  </div>
+
+  <!-- Profil marchand (bar horizontal) -->
+  <div class="col-12 col-md-6 col-lg-4">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-bar-chart-steps me-1"></i>Profil marchand</div>
+      <canvas id="chartProfil" height="240"></canvas>
+    </div>
+  </div>
+
+  <!-- Répartition par équipe (doughnut) -->
+  <div class="col-12 col-md-6 col-lg-4">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-diagram-3-fill me-1"></i>Répartition par équipe</div>
+      <canvas id="chartEquipe" height="240"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- ── Tableau de données ─────────────────────────────────────── -->
+<div id="section-table" class="table-card">
+  <div class="table-header">
+    <div class="table-title"><i class="bi bi-table me-1"></i>Données Marchands</div>
+  </div>
+  <div class="table-responsive">
+    <table id="dataTableMarchand" class="table table-hover table-bordered align-middle w-100" style="font-size:.82rem;">
+      <thead>
+        <tr>
+          <th>N° Marchand</th>
+          <th>Équipe</th>
+          <th>N° Opener</th>
+          <th>Nom structure</th>
+          <th>Type structure</th>
+          <th>Profil</th>
+          <th>Région</th>
+          <th>Département</th>
+          <th>Adresse</th>
+          <th>Latitude</th>
+          <th>Longitude</th>
+          <th>CNI/Passeport</th>
+          <th>Date remontée</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody">
+        <!-- Chargé via AJAX -->
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<!-- Chart.js -->
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+<script>
+/* ── Données depuis Django ─────────────────────────────────── */
+const regionLabels = {{ region_labels_j|safe }};
+const regionValues = {{ region_values_j|safe }};
+const typeLabels   = {{ type_labels_j|safe }};
+const typeValues   = {{ type_values_j|safe }};
+const profilLabels = {{ profil_labels_j|safe }};
+const profilValues = {{ profil_values_j|safe }};
+const moisLabels   = {{ mois_labels_j|safe }};
+const moisValues   = {{ mois_values_j|safe }};
+const equipeLabels = {{ equipe_labels_j|safe }};
+const equipeValues = {{ equipe_values_j|safe }};
+
+/* ── Palette ──────────────────────────────────────────────── */
+const BLUE    = '#1B1464';
+const BLUE2   = '#2D2391';
+const YELLOW  = '#FFC000';
+const PURPLE  = '#3D2B8E';
+const PALETTE = ['#1B1464','#FFC000','#3D2B8E','#00cfe8','#28c76f','#ff9f43','#ea5455','#7367f0','#2D2391','#FFD440'];
+
+const defaults = { font: { family: 'Poppins', size: 12 } };
+Chart.defaults.font.family = 'Poppins';
+
+/* ── Graphique 1 : Marchands par région ─────────────────── */
+new Chart(document.getElementById('chartRegion'), {
+  type: 'bar',
+  data: {
+    labels: regionLabels,
+    datasets: [{
+      label: 'Marchands',
+      data: regionValues,
+      backgroundColor: BLUE,
+      borderRadius: 6,
+      hoverBackgroundColor: YELLOW,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: true,
+    plugins: { legend: { display: false } },
+    scales: {
+      x: { ticks: { font: { size: 11 } } },
+      y: { beginAtZero: true, ticks: { stepSize: 1 } }
+    }
+  }
+});
+
+/* ── Graphique 2 : Évolution mensuelle ──────────────────── */
+new Chart(document.getElementById('chartMois'), {
+  type: 'line',
+  data: {
+    labels: moisLabels,
+    datasets: [{
+      label: 'Remontées',
+      data: moisValues,
+      borderColor: YELLOW,
+      backgroundColor: 'rgba(255,192,0,.12)',
+      borderWidth: 2.5,
+      pointBackgroundColor: BLUE,
+      pointRadius: 4,
+      fill: true,
+      tension: 0.35,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: true,
+    plugins: { legend: { display: false } },
+    scales: {
+      y: { beginAtZero: true, ticks: { stepSize: 1 } }
+    }
+  }
+});
+
+/* ── Graphique 3 : Type de structure (doughnut) ─────────── */
+new Chart(document.getElementById('chartType'), {
+  type: 'doughnut',
+  data: {
+    labels: typeLabels,
+    datasets: [{ data: typeValues, backgroundColor: PALETTE, borderWidth: 2 }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: true,
+    cutout: '62%',
+    plugins: {
+      legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } }
+    }
+  }
+});
+
+/* ── Graphique 4 : Profil marchand (bar horizontal) ─────── */
+new Chart(document.getElementById('chartProfil'), {
+  type: 'bar',
+  data: {
+    labels: profilLabels,
+    datasets: [{
+      label: 'Marchands',
+      data: profilValues,
+      backgroundColor: PURPLE,
+      borderRadius: 5,
+      hoverBackgroundColor: YELLOW,
+    }]
+  },
+  options: {
+    indexAxis: 'y',
+    responsive: true, maintainAspectRatio: true,
+    plugins: { legend: { display: false } },
+    scales: { x: { beginAtZero: true } }
+  }
+});
+
+/* ── Graphique 5 : Équipes (doughnut) ───────────────────── */
+new Chart(document.getElementById('chartEquipe'), {
+  type: 'doughnut',
+  data: {
+    labels: equipeLabels,
+    datasets: [{ data: equipeValues, backgroundColor: PALETTE.slice(2), borderWidth: 2 }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: true,
+    cutout: '60%',
+    plugins: {
+      legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } }
+    }
+  }
+});
+
+/* ── DataTable avec chargement AJAX ─────────────────────── */
+$(document).ready(function () {
+  const table = $('#dataTableMarchand').DataTable({
+    processing: true,
+    ajax: {
+      url: "{% url 'api_marchand_data' %}",
+      dataSrc: 'data',
+    },
+    columns: [
+      { data: 'num_marchand_pull', defaultContent: '—' },
+      { data: 'equipe',            defaultContent: '—' },
+      { data: 'num_opener',        defaultContent: '—' },
+      { data: 'nom_structure_marchand', defaultContent: '—' },
+      { data: 'type_structure_marchand', defaultContent: '—' },
+      { data: 'profil_marchand',   defaultContent: '—' },
+      { data: 'region',            defaultContent: '—' },
+      { data: 'departement',       defaultContent: '—' },
+      { data: 'adresse',           defaultContent: '—' },
+      { data: 'latitude',          defaultContent: '—' },
+      { data: 'longitude',         defaultContent: '—' },
+      { data: 'cni_passeport',     defaultContent: '—' },
+      { data: 'date_remontee_marchand', defaultContent: '—' },
+    ],
+    dom: '<"d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2"Bf>rtip',
+    buttons: [
+      {
+        extend: 'excelHtml5',
+        text: '<i class="bi bi-file-earmark-excel me-1"></i> Excel',
+        className: 'dt-button',
+        title: 'Marchands Mixx',
+        filename: 'marchands_mixx',
+      },
+      {
+        extend: 'csvHtml5',
+        text: '<i class="bi bi-filetype-csv me-1"></i> CSV',
+        className: 'dt-button',
+        filename: 'marchands_mixx',
+      },
+      {
+        extend: 'print',
+        text: '<i class="bi bi-printer me-1"></i> Imprimer',
+        className: 'dt-button',
+      },
+    ],
+    language: {
+      url: 'https://cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json',
+    },
+    pageLength: 25,
+    order: [[12, 'desc']],
+  });
+});
+</script>
+{% endblock %}

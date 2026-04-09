@@ -1,0 +1,46 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Supprimer utilisateur — Mixx{% endblock %}
+{% block page_title %}Supprimer un utilisateur{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+  <div class="col-12 col-md-6 col-lg-5">
+    <div class="table-card text-center" style="padding:40px 32px;">
+      <div style="width:70px; height:70px; border-radius:50%;
+                  background:rgba(234,84,85,.1); margin:0 auto 20px;
+                  display:flex; align-items:center; justify-content:center;">
+        <i class="bi bi-trash-fill" style="font-size:2rem; color:#ea5455;"></i>
+      </div>
+      <h4 style="font-weight:800; color:var(--mixx-blue); margin-bottom:8px;">
+        Confirmer la suppression
+      </h4>
+      <p style="color:#666; font-size:.9rem; margin-bottom:6px;">
+        Vous allez supprimer le compte de
+      </p>
+      <div style="font-size:1.1rem; font-weight:700; color:var(--mixx-blue); margin-bottom:20px;">
+        {{ edited_user.get_full_name|default:edited_user.username }}
+        <span style="font-size:.8rem; color:#aaa; font-weight:400;">(@{{ edited_user.username }})</span>
+      </div>
+      <div class="alert alert-warning" style="font-size:.84rem; text-align:left; border-radius:10px;">
+        <i class="bi bi-exclamation-triangle-fill me-1"></i>
+        Cette action est <strong>irréversible</strong>. L'utilisateur perdra tout accès immédiatement.
+      </div>
+      <div class="d-flex gap-3 justify-content-center mt-3">
+        <form method="post">
+          {% csrf_token %}
+          <button type="submit"
+                  style="background:#ea5455; color:white; border:none; border-radius:10px;
+                         padding:10px 28px; font-family:'Poppins',sans-serif;
+                         font-weight:700; font-size:.9rem; cursor:pointer;">
+            <i class="bi bi-trash-fill me-1"></i> Supprimer définitivement
+          </button>
+        </form>
+        <a href="{% url 'admin_users' %}" class="btn-refresh"
+           style="text-decoration:none; padding:10px 20px; font-size:.9rem;">
+          Annuler
+        </a>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

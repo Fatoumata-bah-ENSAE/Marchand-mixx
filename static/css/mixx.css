@@ -1,0 +1,191 @@
+/*
+ * mixx.css — Styles complémentaires Mixx Dashboard Marchands
+ * Couleurs extraites du logo logo_mixx.png :
+ *   Bleu foncé   : #1B1464  (texte "mixx")
+ *   Bleu moyen   : #2D2391  (dégradé)
+ *   Violet       : #3D2B8E  (accent)
+ *   Jaune/Or     : #FFC000  (triangle "yas" + highlights)
+ *   Blanc        : #FFFFFF
+ *   Fond clair   : #F0F2FA
+ */
+
+/* ── Variables globales ──────────────────────────────────────── */
+:root {
+  --mixx-blue:   #1B1464;
+  --mixx-blue2:  #2D2391;
+  --mixx-purple: #3D2B8E;
+  --yas-yellow:  #FFC000;
+  --yas-yellow2: #FFD440;
+  --bg-light:    #F0F2FA;
+  --card-radius: 14px;
+  --shadow-sm:   0 2px 16px rgba(27,20,100,.07);
+  --shadow-md:   0 8px 28px rgba(27,20,100,.13);
+}
+
+/* ── Sélection texte aux couleurs Mixx ───────────────────────── */
+::selection {
+  background: var(--yas-yellow);
+  color: var(--mixx-blue);
+}
+
+/* ── Scrollbar personnalisée ─────────────────────────────────── */
+::-webkit-scrollbar        { width: 6px; height: 6px; }
+::-webkit-scrollbar-track  { background: transparent; }
+::-webkit-scrollbar-thumb  { background: rgba(27,20,100,.2); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(27,20,100,.4); }
+
+/* ── Liens ───────────────────────────────────────────────────── */
+a { color: var(--mixx-blue); }
+a:hover { color: var(--mixx-blue2); }
+
+/* ── Boutons utilitaires supplémentaires ─────────────────────── */
+.btn-mixx {
+  background: var(--mixx-blue);
+  color: white;
+  border: none;
+  border-radius: 10px;
+  padding: 9px 20px;
+  font-family: 'Poppins', sans-serif;
+  font-weight: 600;
+  font-size: .86rem;
+  cursor: pointer;
+  transition: background .2s, transform .1s;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-decoration: none;
+}
+.btn-mixx:hover  { background: var(--mixx-blue2); color: var(--yas-yellow); transform: translateY(-1px); }
+.btn-mixx:active { transform: translateY(0); }
+
+.btn-yas {
+  background: var(--yas-yellow);
+  color: var(--mixx-blue);
+  border: none;
+  border-radius: 10px;
+  padding: 9px 20px;
+  font-family: 'Poppins', sans-serif;
+  font-weight: 700;
+  font-size: .86rem;
+  cursor: pointer;
+  transition: background .2s;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-decoration: none;
+}
+.btn-yas:hover { background: var(--yas-yellow2); color: var(--mixx-blue); }
+
+/* ── Cards ───────────────────────────────────────────────────── */
+.card-mixx {
+  background: white;
+  border-radius: var(--card-radius);
+  box-shadow: var(--shadow-sm);
+  padding: 22px;
+  transition: box-shadow .2s, transform .2s;
+}
+.card-mixx:hover {
+  box-shadow: var(--shadow-md);
+  transform: translateY(-2px);
+}
+
+/* ── Badges de statut ────────────────────────────────────────── */
+.badge-active   { background: rgba(40,199,111,.12); color: #28c76f; padding: 3px 10px; border-radius: 20px; font-size: .76rem; font-weight: 700; }
+.badge-inactive { background: rgba(108,117,125,.1);  color: #6c757d; padding: 3px 10px; border-radius: 20px; font-size: .76rem; font-weight: 700; }
+.badge-pending  { background: rgba(255,159,67,.12);  color: #ff9f43; padding: 3px 10px; border-radius: 20px; font-size: .76rem; font-weight: 700; }
+.badge-mixx     { background: var(--mixx-blue); color: var(--yas-yellow); padding: 3px 10px; border-radius: 20px; font-size: .76rem; font-weight: 700; }
+
+/* ── Progress bar Mixx ───────────────────────────────────────── */
+.progress-mixx {
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(27,20,100,.08);
+  overflow: hidden;
+}
+.progress-mixx .bar {
+  height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(90deg, var(--mixx-blue), var(--mixx-blue2));
+  transition: width .6s ease;
+}
+.progress-mixx .bar.yellow {
+  background: linear-gradient(90deg, var(--yas-yellow), var(--yas-yellow2));
+}
+
+/* ── Divider décoratif ───────────────────────────────────────── */
+.divider-mixx {
+  border: none;
+  height: 2px;
+  background: linear-gradient(90deg, var(--mixx-blue), var(--yas-yellow), transparent);
+  margin: 20px 0;
+  border-radius: 2px;
+}
+
+/* ── DataTables overrides Mixx ───────────────────────────────── */
+.dataTables_wrapper .dataTables_info { font-size: .8rem; color: #888; }
+.dataTables_wrapper .dataTables_paginate { margin-top: 8px; }
+.dataTables_paginate .paginate_button {
+  border-radius: 6px !important;
+  font-family: 'Poppins', sans-serif !important;
+  font-size: .8rem !important;
+}
+.dataTables_paginate .paginate_button.current,
+.dataTables_paginate .paginate_button.current:hover {
+  background: var(--mixx-blue) !important;
+  border-color: var(--mixx-blue) !important;
+  color: white !important;
+}
+.dataTables_paginate .paginate_button:hover {
+  background: var(--bg-light) !important;
+  border-color: var(--bg-light) !important;
+  color: var(--mixx-blue) !important;
+}
+table.dataTable tbody td { vertical-align: middle; font-size: .83rem; }
+
+/* ── Leaflet popup Mixx ──────────────────────────────────────── */
+.mixx-popup .leaflet-popup-content-wrapper {
+  border-radius: 10px;
+  box-shadow: 0 4px 20px rgba(27,20,100,.18);
+  padding: 0;
+  overflow: hidden;
+}
+.mixx-popup .leaflet-popup-content { margin: 8px; }
+.mixx-popup .leaflet-popup-tip { background: white; }
+
+/* ── Animations ──────────────────────────────────────────────── */
+@keyframes fadeInUp {
+  from { opacity: 0; transform: translateY(16px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+.fade-in-up { animation: fadeInUp .4s ease both; }
+
+@keyframes pulse-yellow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255,192,0,.4); }
+  50%       { box-shadow: 0 0 0 8px rgba(255,192,0,0); }
+}
+.pulse-yellow { animation: pulse-yellow 2s infinite; }
+
+/* ── Toast notification ──────────────────────────────────────── */
+.toast-mixx {
+  position: fixed;
+  bottom: 24px; right: 24px;
+  background: var(--mixx-blue);
+  color: white;
+  border-radius: 12px;
+  padding: 14px 20px;
+  font-size: .86rem;
+  font-weight: 600;
+  box-shadow: 0 6px 24px rgba(27,20,100,.25);
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  animation: fadeInUp .3s ease;
+}
+.toast-mixx .icon { color: var(--yas-yellow); font-size: 1.1rem; }
+
+/* ── Responsive helpers ──────────────────────────────────────── */
+@media (max-width: 576px) {
+  .kpi-value { font-size: 1.6rem; }
+  .content-inner { padding: 16px; }
+}

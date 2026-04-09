@@ -1,0 +1,224 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Connexion — Mixx Dashboard</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet"/>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet"/>
+  <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet"/>
+  <style>
+    :root {
+      --mixx-blue:  #1B1464;
+      --mixx-blue2: #2D2391;
+      --yas-yellow: #FFC000;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Poppins', sans-serif;
+      min-height: 100vh; display: flex;
+      background: #F0F2FA;
+    }
+
+    /* ── Panneau gauche (décoratif) ─────────────── */
+    .login-left {
+      flex: 1; background: var(--mixx-blue);
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      padding: 48px 40px; position: relative; overflow: hidden;
+    }
+    .login-left::before {
+      content: '';
+      position: absolute; top: -80px; right: -80px;
+      width: 320px; height: 320px; border-radius: 50%;
+      background: rgba(255,192,0,.08);
+    }
+    .login-left::after {
+      content: '';
+      position: absolute; bottom: -60px; left: -60px;
+      width: 260px; height: 260px; border-radius: 50%;
+      background: rgba(255,192,0,.06);
+    }
+    .login-logo {
+      background: white; border-radius: 16px;
+      padding: 14px 28px; margin-bottom: 36px;
+      box-shadow: 0 8px 30px rgba(0,0,0,.2); z-index: 1;
+    }
+    .login-logo img { height: 52px; display: block; }
+    .login-left h2 {
+      color: white; font-size: 1.6rem; font-weight: 800;
+      text-align: center; z-index: 1; line-height: 1.3;
+    }
+    .login-left p {
+      color: rgba(255,255,255,.65); font-size: .88rem;
+      text-align: center; margin-top: 12px; z-index: 1; max-width: 280px;
+    }
+    .login-stats {
+      display: flex; gap: 20px; margin-top: 40px; z-index: 1;
+    }
+    .stat-chip {
+      background: rgba(255,255,255,.08); border-radius: 12px;
+      padding: 12px 16px; text-align: center;
+      border: 1px solid rgba(255,255,255,.12);
+    }
+    .stat-chip .val {
+      color: var(--yas-yellow); font-size: 1.4rem; font-weight: 800; line-height: 1;
+    }
+    .stat-chip .lbl {
+      color: rgba(255,255,255,.55); font-size: .7rem; margin-top: 3px;
+    }
+
+    /* ── Panneau droit (formulaire) ─────────────── */
+    .login-right {
+      width: 440px; flex-shrink: 0;
+      display: flex; flex-direction: column;
+      align-items: center; justify-content: center;
+      padding: 48px 44px; background: white;
+    }
+    .login-form-title {
+      font-size: 1.5rem; font-weight: 800;
+      color: var(--mixx-blue); margin-bottom: 6px;
+    }
+    .login-form-sub {
+      color: #888; font-size: .85rem; margin-bottom: 32px;
+    }
+    .form-group { margin-bottom: 18px; width: 100%; }
+    .form-label {
+      font-size: .8rem; font-weight: 600;
+      color: var(--mixx-blue); margin-bottom: 6px; display: block;
+    }
+    .form-control {
+      border: 1.5px solid #e0e3f0; border-radius: 10px;
+      padding: 11px 14px; font-family: 'Poppins', sans-serif;
+      font-size: .88rem; width: 100%; transition: border-color .2s;
+    }
+    .form-control:focus {
+      border-color: var(--mixx-blue); box-shadow: 0 0 0 3px rgba(27,20,100,.08);
+      outline: none;
+    }
+    .input-icon { position: relative; }
+    .input-icon i {
+      position: absolute; left: 13px; top: 50%;
+      transform: translateY(-50%);
+      color: #aaa; font-size: 1rem;
+    }
+    .input-icon .form-control { padding-left: 38px; }
+    .input-icon .toggle-pw {
+      position: absolute; right: 12px; top: 50%;
+      transform: translateY(-50%);
+      background: none; border: none; cursor: pointer;
+      color: #aaa; font-size: 1rem; padding: 0;
+    }
+
+    .btn-login {
+      width: 100%; background: var(--mixx-blue);
+      color: white; border: none; border-radius: 10px;
+      padding: 13px; font-family: 'Poppins', sans-serif;
+      font-size: .95rem; font-weight: 700; cursor: pointer;
+      transition: background .2s; margin-top: 6px;
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+    }
+    .btn-login:hover { background: var(--mixx-blue2); }
+
+    .error-box {
+      background: #fff5f5; border: 1px solid #fcc; border-radius: 10px;
+      padding: 12px 16px; margin-bottom: 20px; width: 100%;
+      color: #c0392b; font-size: .84rem; display: flex; gap: 8px; align-items: flex-start;
+    }
+    .login-footer {
+      color: #bbb; font-size: .75rem; margin-top: 32px; text-align: center;
+    }
+
+    @media (max-width: 768px) {
+      body { flex-direction: column; }
+      .login-left { padding: 36px 24px; min-height: 200px; }
+      .login-stats { flex-wrap: wrap; justify-content: center; }
+      .login-right { width: 100%; padding: 36px 24px; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- Panneau gauche -->
+<div class="login-left">
+  <div class="login-logo">
+    <img src="{% static 'img/logo_mixx.png' %}" alt="Mixx by YAS"
+         onerror="this.src=''; this.alt='mixx by yas'"/>
+  </div>
+  <h2>Dashboard<br>Marchands & Openers</h2>
+  <p>Pilotez vos données de terrain en temps réel grâce à votre espace analytique Mixx.</p>
+  <div class="login-stats">
+    <div class="stat-chip">
+      <div class="val">2</div>
+      <div class="lbl">Formulaires</div>
+    </div>
+    <div class="stat-chip">
+      <div class="val"><i class="bi bi-map-fill" style="font-size:1.1rem;"></i></div>
+      <div class="lbl">Cartographie</div>
+    </div>
+    <div class="stat-chip">
+      <div class="val"><i class="bi bi-arrow-repeat" style="font-size:1.1rem;"></i></div>
+      <div class="lbl">Sync auto</div>
+    </div>
+  </div>
+</div>
+
+<!-- Panneau droit — formulaire de connexion -->
+<div class="login-right">
+  <div class="login-form-title">Connexion</div>
+  <div class="login-form-sub">Accédez à votre espace de pilotage</div>
+
+  {% if form.errors %}
+  <div class="error-box">
+    <i class="bi bi-exclamation-triangle-fill" style="margin-top:1px;"></i>
+    <div>Identifiant ou mot de passe incorrect. Veuillez réessayer.</div>
+  </div>
+  {% endif %}
+
+  <form method="post" style="width:100%;">
+    {% csrf_token %}
+    <div class="form-group">
+      <label class="form-label">Identifiant</label>
+      <div class="input-icon">
+        <i class="bi bi-person"></i>
+        <input type="text" name="username" class="form-control"
+               placeholder="Votre identifiant" autocomplete="username" required/>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="form-label">Mot de passe</label>
+      <div class="input-icon">
+        <i class="bi bi-lock"></i>
+        <input type="password" name="password" id="pw" class="form-control"
+               placeholder="Votre mot de passe" autocomplete="current-password" required/>
+        <button type="button" class="toggle-pw" onclick="togglePw()">
+          <i class="bi bi-eye" id="eye-icon"></i>
+        </button>
+      </div>
+    </div>
+    <input type="hidden" name="next" value="{{ next }}"/>
+    <button type="submit" class="btn-login">
+      <i class="bi bi-box-arrow-in-right"></i> Se connecter
+    </button>
+  </form>
+
+  <div class="login-footer">
+    Mixx by YAS &mdash; Tableau de bord opérationnel<br>
+    <span style="color:#ddd;">&#9632;</span> Accès réservé aux agents autorisés
+  </div>
+</div>
+
+<script>
+function togglePw() {
+  const pw = document.getElementById('pw');
+  const ic = document.getElementById('eye-icon');
+  if (pw.type === 'password') {
+    pw.type = 'text'; ic.className = 'bi bi-eye-slash';
+  } else {
+    pw.type = 'password'; ic.className = 'bi bi-eye';
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,313 @@
+{% extends "dashboard/base.html" %}
+{% load static %}
+
+{% block title %}Dashboard Suivi Opener — Mixx{% endblock %}
+{% block page_title %}Dashboard Suivi Opener{% endblock %}
+
+{% block topbar_actions %}
+<button class="btn-refresh" onclick="location.reload()">
+  <i class="bi bi-arrow-clockwise"></i> Actualiser
+</button>
+<a href="{% url 'export_opener' %}" class="btn-export">
+  <i class="bi bi-file-earmark-excel"></i> Exporter XLSX
+</a>
+{% endblock %}
+
+{% block content %}
+<!-- ── En-tête ───────────────────────────────────────────────── -->
+<div class="page-header">
+  <h1><i class="bi bi-person-badge me-2" style="color:var(--yas-yellow);"></i>Suivi Opener</h1>
+  <p>Formulaire 2 — Activation marchands via KoBoToolbox &bull;
+    <strong style="color:var(--mixx-blue);">{{ nb_rows }}</strong> enregistrements</p>
+</div>
+
+<!-- ── KPI Cards ─────────────────────────────────────────────── -->
+<div id="section-kpis" class="row g-3 mb-4">
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card">
+      <div class="kpi-icon blue"><i class="bi bi-person-badge"></i></div>
+      <div class="kpi-value">{{ kpis.total }}</div>
+      <div class="kpi-label">Total soumissions</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card green">
+      <div class="kpi-icon green"><i class="bi bi-check-circle-fill"></i></div>
+      <div class="kpi-value">{{ kpis.actives }}</div>
+      <div class="kpi-label">Marchands activés</div>
+      <span class="kpi-badge up">{{ kpis.taux_activation }}%</span>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card orange">
+      <div class="kpi-icon orange"><i class="bi bi-hourglass-split"></i></div>
+      <div class="kpi-value">{{ kpis.non_actives }}</div>
+      <div class="kpi-label">Non activés</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card yellow">
+      <div class="kpi-icon yellow"><i class="bi bi-cash-stack"></i></div>
+      <div class="kpi-value">{{ kpis.montant_total|floatformat:0 }}</div>
+      <div class="kpi-label">Montant total (FCFA)</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card teal">
+      <div class="kpi-icon teal"><i class="bi bi-calculator"></i></div>
+      <div class="kpi-value">{{ kpis.montant_moy|floatformat:0 }}</div>
+      <div class="kpi-label">Montant moyen (FCFA)</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg-2">
+    <div class="kpi-card purple">
+      <div class="kpi-icon purple"><i class="bi bi-map"></i></div>
+      <div class="kpi-value">{{ kpis.nb_regions }}</div>
+      <div class="kpi-label">Régions couvertes</div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Graphiques ─────────────────────────────────────────────── -->
+<div id="section-charts" class="row g-3 mb-4">
+
+  <!-- Évolution mensuelle -->
+  <div class="col-12 col-lg-8">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-graph-up me-1"></i>Évolution mensuelle des activations</div>
+      <canvas id="chartMois" height="200"></canvas>
+    </div>
+  </div>
+
+  <!-- Statut activation (doughnut) -->
+  <div class="col-12 col-md-6 col-lg-4">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-pie-chart-fill me-1"></i>Statut d'activation</div>
+      <canvas id="chartStatut" height="230"></canvas>
+    </div>
+  </div>
+
+  <!-- Top Openers (bar horizontal) -->
+  <div class="col-12 col-lg-6">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-bar-chart-steps me-1"></i>Top 8 Openers</div>
+      <canvas id="chartOpeners" height="220"></canvas>
+    </div>
+  </div>
+
+  <!-- Régions (bar) -->
+  <div class="col-12 col-lg-6">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-bar-chart-fill me-1"></i>Activations par région</div>
+      <canvas id="chartRegion" height="220"></canvas>
+    </div>
+  </div>
+
+  <!-- Types de transactions (doughnut) -->
+  <div class="col-12 col-md-6">
+    <div class="chart-card h-100">
+      <div class="chart-title"><i class="bi bi-diagram-3-fill me-1"></i>Types de transactions</div>
+      <canvas id="chartType" height="200"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- ── Tableau de données ─────────────────────────────────────── -->
+<div id="section-table" class="table-card">
+  <div class="table-header">
+    <div class="table-title"><i class="bi bi-table me-1"></i>Données Suivi Opener</div>
+  </div>
+  <div class="table-responsive">
+    <table id="dataTableOpener" class="table table-hover table-bordered align-middle w-100" style="font-size:.82rem;">
+      <thead>
+        <tr>
+          <th>N° Opener</th>
+          <th>Nom Opener</th>
+          <th>Équipe</th>
+          <th>N° Marchand</th>
+          <th>Nom structure</th>
+          <th>Région</th>
+          <th>Statut activation</th>
+          <th>Date activation</th>
+          <th>Montant (FCFA)</th>
+          <th>Type transaction</th>
+          <th>Canal</th>
+          <th>Date suivi</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+<script>
+const moisLabels   = {{ mois_labels_j|safe }};
+const moisValues   = {{ mois_values_j|safe }};
+const statutLabels = {{ statut_labels_j|safe }};
+const statutValues = {{ statut_values_j|safe }};
+const typeLabels   = {{ type_labels_j|safe }};
+const typeValues   = {{ type_values_j|safe }};
+const regionLabels = {{ region_labels_j|safe }};
+const regionValues = {{ region_values_j|safe }};
+const openerLabels = {{ opener_labels_j|safe }};
+const openerValues = {{ opener_values_j|safe }};
+
+Chart.defaults.font.family = 'Poppins';
+const PALETTE = ['#1B1464','#FFC000','#28c76f','#ea5455','#00cfe8','#ff9f43','#3D2B8E','#7367f0','#2D2391','#FFD440'];
+
+/* Évolution mensuelle */
+new Chart(document.getElementById('chartMois'), {
+  type: 'bar',
+  data: {
+    labels: moisLabels,
+    datasets: [
+      {
+        label: 'Activations',
+        data: moisValues,
+        backgroundColor: '#1B1464',
+        borderRadius: 5,
+        yAxisID: 'y',
+      },
+      {
+        label: 'Tendance',
+        data: moisValues,
+        type: 'line',
+        borderColor: '#FFC000',
+        backgroundColor: 'transparent',
+        borderWidth: 2,
+        pointRadius: 3,
+        tension: 0.4,
+        yAxisID: 'y',
+      }
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: true,
+    plugins: { legend: { position: 'top', labels: { font: { size: 11 } } } },
+    scales: { y: { beginAtZero: true } }
+  }
+});
+
+/* Statut activation */
+new Chart(document.getElementById('chartStatut'), {
+  type: 'doughnut',
+  data: {
+    labels: statutLabels,
+    datasets: [{ data: statutValues, backgroundColor: PALETTE, borderWidth: 2 }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: true,
+    cutout: '60%',
+    plugins: { legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } } }
+  }
+});
+
+/* Top Openers */
+new Chart(document.getElementById('chartOpeners'), {
+  type: 'bar',
+  data: {
+    labels: openerLabels,
+    datasets: [{
+      label: 'Activations',
+      data: openerValues,
+      backgroundColor: '#3D2B8E',
+      borderRadius: 5,
+      hoverBackgroundColor: '#FFC000',
+    }]
+  },
+  options: {
+    indexAxis: 'y',
+    responsive: true, maintainAspectRatio: true,
+    plugins: { legend: { display: false } },
+    scales: { x: { beginAtZero: true } }
+  }
+});
+
+/* Par région */
+new Chart(document.getElementById('chartRegion'), {
+  type: 'bar',
+  data: {
+    labels: regionLabels,
+    datasets: [{
+      label: 'Activations',
+      data: regionValues,
+      backgroundColor: '#1B1464',
+      borderRadius: 5,
+      hoverBackgroundColor: '#FFC000',
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: true,
+    plugins: { legend: { display: false } },
+    scales: { y: { beginAtZero: true } }
+  }
+});
+
+/* Types de transactions */
+new Chart(document.getElementById('chartType'), {
+  type: 'doughnut',
+  data: {
+    labels: typeLabels,
+    datasets: [{ data: typeValues, backgroundColor: PALETTE.slice(1), borderWidth: 2 }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: true,
+    cutout: '58%',
+    plugins: { legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } } }
+  }
+});
+
+/* DataTable AJAX */
+$(document).ready(function () {
+  $('#dataTableOpener').DataTable({
+    processing: true,
+    ajax: { url: "{% url 'api_opener_data' %}", dataSrc: 'data' },
+    columns: [
+      { data: 'num_opener',             defaultContent: '—' },
+      { data: 'nom_opener',             defaultContent: '—' },
+      { data: 'equipe',                 defaultContent: '—' },
+      { data: 'num_marchand_pull',      defaultContent: '—' },
+      { data: 'nom_structure_marchand', defaultContent: '—' },
+      { data: 'region_marchand',        defaultContent: '—' },
+      {
+        data: 'statut_activation', defaultContent: '—',
+        render: function(d) {
+          if (!d || d === '—') return '—';
+          const map = { 'active': ['success','Activé'], 'oui': ['success','Activé'],
+                        'en_cours': ['warning','En cours'], 'non_active': ['danger','Non activé'],
+                        'suspendu': ['secondary','Suspendu'] };
+          const [cls, lbl] = map[d.toLowerCase()] || ['light', d];
+          return `<span class="badge bg-${cls}">${lbl}</span>`;
+        }
+      },
+      { data: 'date_activation',        defaultContent: '—' },
+      {
+        data: 'montant_transaction', defaultContent: '—',
+        render: function(d) {
+          if (!d || d === '—') return '—';
+          return parseFloat(d).toLocaleString('fr-FR') + ' FCFA';
+        }
+      },
+      { data: 'type_transaction',       defaultContent: '—' },
+      { data: 'canal',                  defaultContent: '—' },
+      { data: 'date_suivi',             defaultContent: '—' },
+    ],
+    dom: '<"d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2"Bf>rtip',
+    buttons: [
+      { extend: 'excelHtml5', text: '<i class="bi bi-file-earmark-excel me-1"></i> Excel',
+        className: 'dt-button', title: 'Suivi Opener Mixx', filename: 'suivi_opener_mixx' },
+      { extend: 'csvHtml5',   text: '<i class="bi bi-filetype-csv me-1"></i> CSV',
+        className: 'dt-button', filename: 'suivi_opener_mixx' },
+      { extend: 'print',      text: '<i class="bi bi-printer me-1"></i> Imprimer',
+        className: 'dt-button' },
+    ],
+    language: { url: 'https://cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json' },
+    pageLength: 25,
+    order: [[7, 'desc']],
+  });
+});
+</script>
+{% endblock %}

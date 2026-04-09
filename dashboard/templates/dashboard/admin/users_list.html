@@ -1,0 +1,160 @@
+{% extends "dashboard/base.html" %}
+{% block title %}Gestion Utilisateurs — Mixx{% endblock %}
+{% block page_title %}Gestion des utilisateurs{% endblock %}
+
+{% block topbar_actions %}
+<a href="{% url 'admin_user_create' %}" class="btn-export">
+  <i class="bi bi-person-plus-fill"></i> Nouvel utilisateur
+</a>
+{% endblock %}
+
+{% block content %}
+<div class="page-header">
+  <h1><i class="bi bi-people-fill me-2" style="color:var(--yas-yellow);"></i>Utilisateurs</h1>
+  <p>Gestion des accès au tableau de bord</p>
+</div>
+
+<!-- Stats rapides -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <div class="kpi-icon blue"><i class="bi bi-people"></i></div>
+      <div class="kpi-value">{{ stats.total }}</div>
+      <div class="kpi-label">Total utilisateurs</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card green">
+      <div class="kpi-icon green"><i class="bi bi-person-check-fill"></i></div>
+      <div class="kpi-value">{{ stats.actifs }}</div>
+      <div class="kpi-label">Comptes actifs</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card yellow">
+      <div class="kpi-icon yellow"><i class="bi bi-shield-fill"></i></div>
+      <div class="kpi-value">{{ stats.admins }}</div>
+      <div class="kpi-label">Administrateurs</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card orange">
+      <div class="kpi-icon orange"><i class="bi bi-person-x-fill"></i></div>
+      <div class="kpi-value">{{ stats.inactifs }}</div>
+      <div class="kpi-label">Comptes inactifs</div>
+    </div>
+  </div>
+</div>
+
+<!-- Tableau des utilisateurs -->
+<div class="table-card">
+  <div class="table-header flex-wrap gap-2">
+    <div class="table-title"><i class="bi bi-table me-1"></i>Liste des comptes</div>
+    <!-- Recherche -->
+    <form method="get" class="d-flex gap-2" style="max-width:340px;">
+      <input type="text" name="q" value="{{ q }}" placeholder="Rechercher…"
+             class="form-control form-control-sm"
+             style="border-radius:8px; border:1.5px solid #dde; font-family:'Poppins',sans-serif; font-size:.82rem;"/>
+      <button class="btn-export" type="submit" style="padding:6px 14px; font-size:.82rem;">
+        <i class="bi bi-search"></i>
+      </button>
+      {% if q %}<a href="{% url 'admin_users' %}" class="btn-refresh" style="padding:6px 12px; font-size:.82rem; text-decoration:none;">✕</a>{% endif %}
+    </form>
+  </div>
+
+  <div class="table-responsive">
+    <table class="table table-hover align-middle" style="font-size:.84rem;">
+      <thead>
+        <tr>
+          <th style="background:var(--mixx-blue); color:white; padding:12px 14px; font-weight:600;">Utilisateur</th>
+          <th style="background:var(--mixx-blue); color:white; padding:12px 14px; font-weight:600;">Email</th>
+          <th style="background:var(--mixx-blue); color:white; padding:12px 14px; font-weight:600;">Rôle</th>
+          <th style="background:var(--mixx-blue); color:white; padding:12px 14px; font-weight:600;">Statut</th>
+          <th style="background:var(--mixx-blue); color:white; padding:12px 14px; font-weight:600;">Date création</th>
+          <th style="background:var(--mixx-blue); color:white; padding:12px 14px; font-weight:600; text-align:center;">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for u in users %}
+        <tr>
+          <td style="padding:12px 14px;">
+            <div class="d-flex align-items-center gap-2">
+              <div style="width:34px; height:34px; border-radius:50%;
+                          background:{% if u.is_staff %}var(--yas-yellow){% else %}var(--mixx-blue){% endif %};
+                          display:flex; align-items:center; justify-content:center;
+                          color:{% if u.is_staff %}var(--mixx-blue){% else %}white{% endif %};
+                          font-weight:700; font-size:.85rem; flex-shrink:0;">
+                {{ u.first_name|first|upper|default:u.username|first|upper }}
+              </div>
+              <div>
+                <div style="font-weight:600; color:var(--mixx-blue);">
+                  {{ u.get_full_name|default:u.username }}
+                </div>
+                <div style="font-size:.74rem; color:#888;">@{{ u.username }}</div>
+              </div>
+            </div>
+          </td>
+          <td style="padding:12px 14px; color:#666;">{{ u.email|default:"—" }}</td>
+          <td style="padding:12px 14px;">
+            {% if u.is_superuser %}
+              <span class="badge" style="background:#ea5455; font-size:.74rem; padding:4px 10px;">Super Admin</span>
+            {% elif u.is_staff %}
+              <span class="badge" style="background:var(--yas-yellow); color:var(--mixx-blue); font-size:.74rem; padding:4px 10px;">Admin</span>
+            {% else %}
+              <span class="badge" style="background:var(--mixx-blue); font-size:.74rem; padding:4px 10px;">Analyste</span>
+            {% endif %}
+          </td>
+          <td style="padding:12px 14px;">
+            {% if u.is_active %}
+              <span class="badge bg-success" style="font-size:.74rem; padding:4px 10px;">Actif</span>
+            {% else %}
+              <span class="badge bg-secondary" style="font-size:.74rem; padding:4px 10px;">Inactif</span>
+            {% endif %}
+          </td>
+          <td style="padding:12px 14px; color:#888; font-size:.8rem;">
+            {{ u.date_joined|date:"d/m/Y" }}
+          </td>
+          <td style="padding:12px 14px; text-align:center;">
+            <div class="d-flex gap-1 justify-content-center flex-wrap">
+              <!-- Modifier -->
+              <a href="{% url 'admin_user_edit' u.pk %}"
+                 class="btn btn-sm"
+                 style="background:var(--mixx-blue); color:white; border-radius:7px; font-size:.76rem; padding:4px 10px;"
+                 title="Modifier">
+                <i class="bi bi-pencil-fill"></i>
+              </a>
+              <!-- Activer/Désactiver -->
+              {% if u != request.user %}
+              <form method="post" action="{% url 'admin_user_toggle' u.pk %}" class="d-inline">
+                {% csrf_token %}
+                <button type="submit"
+                        class="btn btn-sm"
+                        style="background:{% if u.is_active %}#ff9f43{% else %}#28c76f{% endif %}; color:white; border-radius:7px; font-size:.76rem; padding:4px 10px; border:none;"
+                        title="{% if u.is_active %}Désactiver{% else %}Activer{% endif %}">
+                  <i class="bi bi-{% if u.is_active %}pause-fill{% else %}play-fill{% endif %}"></i>
+                </button>
+              </form>
+              <!-- Supprimer -->
+              <a href="{% url 'admin_user_delete' u.pk %}"
+                 class="btn btn-sm"
+                 style="background:#ea5455; color:white; border-radius:7px; font-size:.76rem; padding:4px 10px;"
+                 title="Supprimer">
+                <i class="bi bi-trash-fill"></i>
+              </a>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% empty %}
+        <tr>
+          <td colspan="6" class="text-center" style="padding:32px; color:#aaa;">
+            <i class="bi bi-person-x" style="font-size:2rem; display:block; margin-bottom:8px;"></i>
+            Aucun utilisateur trouvé.
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

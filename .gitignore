@@ -1,0 +1,8 @@
+.env
+*.pyc
+__pycache__/
+db.sqlite3
+staticfiles/
+media/pull_data/*.csv
+.DS_Store
+*.log
