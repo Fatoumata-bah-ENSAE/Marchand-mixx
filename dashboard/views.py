@@ -243,8 +243,8 @@ def serve_pull_csv(request):
     with open(csv_path, 'rb') as f:
         content = f.read()
 
-    response = HttpResponse(content, content_type='text/csv; charset=utf-8-sig')
-    response['Content-Disposition'] = 'attachment; filename="pull_marchand.csv"'
+    response = HttpResponse(content, content_type='text/csv')
+    response['Content-Disposition'] = 'inline; filename="pull_marchand.csv"'
     response['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     response['X-Content-Type-Options'] = 'nosniff'
     return response
