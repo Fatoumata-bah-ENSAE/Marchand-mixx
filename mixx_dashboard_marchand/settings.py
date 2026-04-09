@@ -10,6 +10,11 @@ SECRET_KEY    = config('SECRET_KEY', default='dev-secret-key-insecure-change-me'
 DEBUG         = config('DEBUG', default=False, cast=bool)
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='127.0.0.1,localhost', cast=Csv())
 
+# Render.com : accepte automatiquement le domaine *.onrender.com
+RENDER_EXTERNAL_HOSTNAME = config('RENDER_EXTERNAL_HOSTNAME', default='')
+if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
 # ── Applications ───────────────────────────────────────────────
 INSTALLED_APPS = [
     'django.contrib.admin',

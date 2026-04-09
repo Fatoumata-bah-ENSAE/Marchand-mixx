@@ -2,14 +2,23 @@ services:
   - type: web
     name: mixx-dashboard-marchand
     env: python
+    region: oregon
+    plan: free
     buildCommand: "./build.sh"
-    startCommand: "gunicorn mixx_dashboard_marchand.wsgi:application --workers 1 --bind 0.0.0.0:$PORT"
+    startCommand: "gunicorn mixx_dashboard_marchand.wsgi:application --workers 1 --bind 0.0.0.0:$PORT --timeout 120"
     envVars:
       - key: PYTHON_VERSION
         value: "3.11.0"
+      - key: DEBUG
+        value: "False"
       - key: SCHEDULER_ENABLED
-        value: "true"
+        value: "True"
+      - key: PULL_CSV_SYNC_INTERVAL_MIN
+        value: "30"
+      - key: KOBO_BASE_URL
+        value: "https://kf.kobotoolbox.org"
       - key: SECRET_KEY
         generateValue: true
-      - key: DEBUG
-        value: "false"
+      # Les clés suivantes sont à renseigner dans le dashboard Render (valeurs sensibles) :
+      # DATABASE_URL, KOBO_API_TOKEN, KOBO_MARCHAND_ASSET_UID, KOBO_OPENER_ASSET_UID
+      # CSV_API_TOKEN, KOBO_WEBHOOK_SECRET, ALLOWED_HOSTS
