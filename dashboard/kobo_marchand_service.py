@@ -263,3 +263,68 @@ def invalidate_cache():
         logger.info("Cache marchand invalidé.")
     except Exception as e:
         logger.warning("Cache marchand invalidation : %s", e)
+
+
+# ── KPIs ──────────────────────────────────────────────────────
+
+def compute_kpis(rows):
+    if not rows:
+        return _empty_kpis()
+
+    total    = len(rows)
+    avec_gps = sum(1 for r in rows if r.get('latitude') not in ('', None))
+
+    regions = {}
+    for r in rows:
+        reg = r.get('region') or 'Non renseigné'
+        regions[reg] = regions.get(reg, 0) + 1
+    top_regions = sorted(regions.items(), key=lambda x: x[1], reverse=True)
+
+    types = {}
+    for r in rows:
+        t = r.get('type_structure_marchand') or 'Non renseigné'
+        types[t] = types.get(t, 0) + 1
+
+    profils = {}
+    for r in rows:
+        p = r.get('profil_marchand') or 'Non renseigné'
+        profils[p] = profils.get(p, 0) + 1
+
+    equipes = {}
+    for r in rows:
+        e = r.get('equipe') or 'Non renseigné'
+        equipes[e] = equipes.get(e, 0) + 1
+
+    mois_counts = {}
+    for r in rows:
+        d = (r.get('date_remontee_marchand') or r.get('_submission_time') or '')[:7]
+        if d and len(d) == 7:
+            mois_counts[d] = mois_counts.get(d, 0) + 1
+    mois_sorted = sorted(mois_counts.items())
+
+    return {
+        'total':         total,
+        'avec_gps':      avec_gps,
+        'sans_gps':      total - avec_gps,
+        'taux_gps':      round(avec_gps / total * 100, 1) if total else 0,
+        'nb_regions':    len(regions),
+        'nb_equipes':    len(equipes),
+        'top_regions':   top_regions[:10],
+        'types':         types,
+        'profils':       profils,
+        'equipes':       equipes,
+        'mois_labels':   [m[0] for m in mois_sorted],
+        'mois_values':   [m[1] for m in mois_sorted],
+        'region_labels': [r[0] for r in top_regions[:10]],
+        'region_values': [r[1] for r in top_regions[:10]],
+    }
+
+
+def _empty_kpis():
+    return {
+        'total': 0, 'avec_gps': 0, 'sans_gps': 0, 'taux_gps': 0,
+        'nb_regions': 0, 'nb_equipes': 0,
+        'top_regions': [], 'types': {}, 'profils': {}, 'equipes': {},
+        'mois_labels': [], 'mois_values': [],
+        'region_labels': [], 'region_values': [],
+    }
