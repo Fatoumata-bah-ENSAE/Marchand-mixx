@@ -42,6 +42,27 @@ BLUE = '1B1464'
 YELL = 'FFC000'
 
 
+# ── Utilitaires données ────────────────────────────────────────
+
+def _deduplicate_by_marchand(rows: list) -> list:
+    """
+    Garde la première soumission par numéro marchand.
+    KoboToolbox renvoie les résultats dans l'ordre chronologique
+    (plus ancienne en premier), donc « première » = soumission originale.
+    Les lignes sans numéro marchand sont conservées telles quelles.
+    """
+    seen: set = set()
+    result: list = []
+    for row in rows:
+        num = (row.get('num_marchand_pull') or '').strip()
+        if num:
+            if num in seen:
+                continue
+            seen.add(num)
+        result.append(row)
+    return result
+
+
 # ── Décorateurs ────────────────────────────────────────────────
 def admin_required(view_func):
     decorated = user_passes_test(
@@ -75,11 +96,13 @@ def dashboard_marchand(request):
     rows        = normalize_marchands(submissions)
     kpis        = kpis_marchands(rows)
 
+    rows_dedup = _deduplicate_by_marchand(rows)
+
     context = {
         'kpis':            kpis,
-        'nb_rows':         len(rows),
+        'nb_rows':         len(rows_dedup),
         'cache_at':        marchand_cache_ts(),
-        'rows_json':       json.dumps(rows, ensure_ascii=False, default=str),
+        'rows_json':       json.dumps(rows_dedup, ensure_ascii=False, default=str),
         'region_labels_j': json.dumps(kpis['region_labels']),
         'region_values_j': json.dumps(kpis['region_values']),
         'type_labels_j':   json.dumps(list(kpis['types'].keys())),
@@ -142,11 +165,13 @@ def dashboard_opener(request):
     rows        = normalize_openers(submissions)
     kpis        = kpis_openers(rows)
 
+    rows_dedup = _deduplicate_by_marchand(rows)
+
     context = {
         'kpis':              kpis,
-        'nb_rows':           len(rows),
+        'nb_rows':           len(rows_dedup),
         'cache_at':          opener_cache_ts(),
-        'rows_json':         json.dumps(rows, ensure_ascii=False, default=str),
+        'rows_json':         json.dumps(rows_dedup, ensure_ascii=False, default=str),
         'region_labels_j':   json.dumps(kpis['region_labels']),
         'region_values_j':   json.dumps(kpis['region_values']),
         'type_labels_j':     json.dumps(list(kpis['types'].keys())),
