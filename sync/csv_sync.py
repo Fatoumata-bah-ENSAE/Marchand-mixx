@@ -90,8 +90,31 @@ def fetch_marchand_rows(limit=15000):
     return results
 
 
+def _deduplicate_submissions(submissions):
+    """
+    Garde la première soumission par numéro marchand.
+    KoboToolbox retourne les résultats en ordre chronologique ascendant,
+    donc la première occurrence est toujours la soumission originale.
+    """
+    seen = set()
+    result = []
+    for sub in submissions:
+        num = str(sub.get('numero_marchand') or '').strip()
+        if num:
+            if num in seen:
+                continue
+            seen.add(num)
+        result.append(sub)
+    nb_dupes = len(submissions) - len(result)
+    if nb_dupes:
+        logger.info("CSV : %d doublon(s) supprimé(s) — %d marchands uniques.", nb_dupes, len(result))
+    return result
+
+
 def build_csv_content(submissions):
     """Construit le contenu CSV avec les vrais noms de champs et décodage des codes."""
+    submissions = _deduplicate_submissions(submissions)
+
     buf = io.StringIO()
     writer = csv.writer(buf, delimiter=';', quoting=csv.QUOTE_MINIMAL)
     writer.writerow(CSV_COLUMNS)
@@ -224,16 +247,18 @@ def sync_pull_marchand_csv():
         logger.warning("Aucune soumission trouvée — CSV non mis à jour.")
         return {'status': 'warning', 'records': 0, 'message': 'Aucune soumission trouvée.', 'uploaded': False}
 
-    csv_content = build_csv_content(submissions)
+    csv_content  = build_csv_content(submissions)   # déduplique en interne
+    nb_csv_lines = csv_content.count('\n') - 1       # lignes hors en-tête
     save_csv_locally(csv_content)
     uploaded = upload_csv_to_kobo(csv_content)
 
     elapsed = (datetime.now() - started).total_seconds()
-    logger.info("=== Sync terminé : %d marchands, upload=%s, durée=%.1fs ===", nb, uploaded, elapsed)
+    logger.info("=== Sync terminé : %d soumissions → %d marchands uniques, upload=%s, durée=%.1fs ===",
+                nb, nb_csv_lines, uploaded, elapsed)
 
     return {
         'status':    'success',
-        'records':   nb,
+        'records':   nb_csv_lines,
         'uploaded':  uploaded,
         'elapsed':   round(elapsed, 1),
         'timestamp': started.strftime('%Y-%m-%d %H:%M:%S'),
