@@ -152,7 +152,7 @@ def save_csv_locally(csv_content):
     """Sauvegarde le CSV dans media/pull_data/pull_marchand.csv."""
     path = settings.PULL_MARCHAND_CSV_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w', encoding='utf-8-sig', newline='') as f:
+    with open(path, 'w', encoding='utf-8', newline='') as f:
         f.write(csv_content)
     logger.info("CSV sauvegardé localement : %s", path)
 
@@ -194,7 +194,7 @@ def upload_csv_to_kobo(csv_content, max_retries=3):
         logger.warning("Impossible de supprimer l'ancien fichier : %s", e)
 
     # ── Étape 2 : uploader avec retry sur erreurs 5xx ────────────────────────────
-    csv_bytes = csv_content.encode('utf-8-sig')
+    csv_bytes = csv_content.encode('utf-8')   # sans BOM — KoboToolbox lit UTF-8 natif
 
     for attempt in range(1, max_retries + 1):
         try:

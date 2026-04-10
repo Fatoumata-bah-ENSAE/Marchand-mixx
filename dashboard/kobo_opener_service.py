@@ -46,6 +46,20 @@ LABELS = {
 }
 
 
+def _fix_mojibake(text: str) -> str:
+    """
+    Répare les caractères corrompus causés par une lecture Latin-1 d'un fichier UTF-8.
+    Ex : 'ThiÃ¨s' → 'Thiès',  'gÃ©nÃ©rale' → 'générale'
+    Si le texte est déjà correct ou irrécupérable, le retourne tel quel.
+    """
+    if not text:
+        return text
+    try:
+        return text.encode('latin-1').decode('utf-8')
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text
+
+
 def _decode_gps_field(raw):
     if raw:
         parts = str(raw).split()
@@ -74,13 +88,13 @@ def _normalize_one(sub):
         pass
     return {
         'num_marchand_pull':       str(sub.get('numero_marchand') or ''),
-        'nom_structure_marchand':  str(sub.get('var_nom_structure') or ''),
-        'type_structure_marchand': str(sub.get('var_type_structure') or ''),
-        'profil_marchand':         str(sub.get('var_profil_marchand') or ''),
-        'region':                  str(sub.get('var_region') or ''),
-        'departement':             str(sub.get('var_departement') or ''),
-        'adresse':                 str(sub.get('var_adresse') or ''),
-        'cni_passeport':           str(sub.get('var_cni_passeport') or ''),
+        'nom_structure_marchand':  _fix_mojibake(str(sub.get('var_nom_structure') or '')),
+        'type_structure_marchand': _fix_mojibake(str(sub.get('var_type_structure') or '')),
+        'profil_marchand':         _fix_mojibake(str(sub.get('var_profil_marchand') or '')),
+        'region':                  _fix_mojibake(str(sub.get('var_region') or '')),
+        'departement':             _fix_mojibake(str(sub.get('var_departement') or '')),
+        'adresse':                 _fix_mojibake(str(sub.get('var_adresse') or '')),
+        'cni_passeport':           _fix_mojibake(str(sub.get('var_cni_passeport') or '')),
         'latitude_marchand':       sub.get('var_latitude') or '',
         'longitude_marchand':      sub.get('var_longitude') or '',
         'latitude_opener':         lat_op if lat_op is not None else '',

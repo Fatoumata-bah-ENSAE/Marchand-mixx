@@ -49,7 +49,7 @@ def sync_status(request):
     if csv_exists:
         import datetime
         csv_mtime = datetime.datetime.fromtimestamp(os.path.getmtime(csv_path)).strftime('%Y-%m-%d %H:%M:%S')
-        with open(csv_path, encoding='utf-8-sig') as f:
+        with open(csv_path, encoding='utf-8') as f:
             csv_lines = sum(1 for _ in f) - 1  # minus header
 
     # Tokens de sécurité
@@ -109,8 +109,8 @@ def download_pull_csv(request):
         save_csv_locally(csv_content)          # sauvegarde locale aussi
 
         response = HttpResponse(
-            csv_content.encode('utf-8-sig'),
-            content_type='text/csv'
+            csv_content.encode('utf-8'),   # sans BOM — KoboToolbox lit UTF-8 natif
+            content_type='text/csv; charset=utf-8'
         )
         response['Content-Disposition'] = 'attachment; filename="pull_marchand.csv"'
         logger.info("CSV pull_marchand généré et téléchargé (%d lignes).", len(submissions))
