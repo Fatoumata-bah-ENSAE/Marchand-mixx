@@ -31,6 +31,14 @@ urlpatterns = [
     # ── Diagnostic API ────────────────────────────────────────────
     path('api/diagnostic/',         views.kobo_diagnostic,     name='kobo_diagnostic'),
 
+    # ── Dashboard Création QR ────────────────────────────────────
+    path('qr-creation/',                                  views.dashboard_qr,           name='dashboard_qr'),
+    path('qr-creation/update/<str:num_marchand>/',        views.api_qr_update,          name='api_qr_update'),
+    path('qr-creation/generer-dossiers/',                 views.qr_generer_dossiers,    name='qr_generer_dossiers'),
+
+    # ── Proxy image KoboToolbox ───────────────────────────────────
+    path('api/kobo-image/',                               views.api_image_proxy,        name='api_image_proxy'),
+
     # ── Gestion utilisateurs (admin custom) ──────────────────────
     path('gestion/utilisateurs/',                         views.admin_users,       name='admin_users'),
     path('gestion/utilisateurs/creer/',                   views.admin_user_create, name='admin_user_create'),

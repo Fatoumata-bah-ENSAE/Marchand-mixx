@@ -31,32 +31,55 @@ HEADERS = lambda: {
     'Accept': 'application/json',
 }
 
-EQUIPE_MAP = {'1': 'Mixx', '2': 'Top Image'}
+# ── Tables de correspondance ──────────────────────────────────
 TYPE_STRUCTURE_MAP = {
     '1': 'SUPER MARCHE', '2': 'PHARMACIE',
     '3': 'RESTAURANT',   '4': 'COMMERCE',
 }
-PROFIL_MAP = {'1': 'ALLEGE', '2': 'CLASSIQUE'}
-REGION_MAP = {
+PROFIL_MAP    = {'1': 'ALLEGE', '2': 'CLASSIQUE'}
+PIECES_MAP    = {'1': 'NINEA seul', '2': 'RCCM seul', '3': 'NINEA + RCCM'}
+REGION_MAP    = {
     'dakar': 'Dakar', 'ziguinchor': 'Ziguinchor', 'diourbel': 'Diourbel',
     'saint_louis': 'Saint-Louis', 'tambacounda': 'Tambacounda',
     'kaolack': 'Kaolack', 'thies': 'Thiès', 'louga': 'Louga',
     'fatick': 'Fatick', 'kolda': 'Kolda', 'matam': 'Matam',
     'kaffrine': 'Kaffrine', 'kedougou': 'Kédougou', 'sedhiou': 'Sédhiou',
 }
+
+# Champs images nommés du formulaire (ordre d'affichage)
+IMAGE_FIELDS = {
+    'pieces_jointes_1': 'Contrat',
+    'pieces_jointes_2': 'Recto CNI',
+    'pieces_jointes_3': 'Verso CNI',
+    'pieces_jointes_4': 'NINEA',
+    'pieces_jointes_5': 'RCCM',
+    'pieces_jointes_6': "Justificatif d'adresse",
+    'photo':            'Photo établissement',
+}
+
+# Labels pour export Excel (clés = noms de champs normalisés)
 LABELS = {
-    'num_marchand_pull':       'N° Marchand',
+    'num_marchand_pull':       'N° Marchand (Tél)',
+    'num_agent':               'N° Agent',
+    'agent_id':                'ID Agent',
+    'agent_nom_prenom':        'Agent (Nom & Prénom)',
     'equipe':                  'Équipe',
-    'num_opener':              'N° Opener',
+    'team':                    'Team',
     'nom_structure_marchand':  'Nom structure',
     'type_structure_marchand': 'Type structure',
     'profil_marchand':         'Profil',
+    'nom_prenom_cni':          'Nom/Prénom (CNI)',
+    'cni_passeport':           'CNI / Passeport',
+    'pieces_dispos':           'Pièces disponibles',
+    'ninea':                   'NINEA',
+    'rccm':                    'RCCM',
+    'numero_gerant':           'Contact gérant',
+    'email_gerant':            'Email gérant',
     'region':                  'Région',
     'departement':             'Département',
     'adresse':                 'Adresse',
     'latitude':                'Latitude',
     'longitude':               'Longitude',
-    'cni_passeport':           'CNI / Passeport',
     'date_remontee_marchand':  'Date remontée',
 }
 
@@ -79,25 +102,113 @@ def _decode_gps(sub):
     return None, None
 
 
+def _build_att_index(sub):
+    """Construit un index { basename_fichier → attachment_dict } depuis _attachments."""
+    idx = {}
+    for att in (sub.get('_attachments') or []):
+        fname = att.get('filename', '') or ''
+        basename = fname.rsplit('/', 1)[-1]   # keep only the file part
+        if basename:
+            idx[basename] = att
+    return idx
+
+
+def _extract_named_images(sub):
+    """
+    Extrait les images nommées du formulaire (pieces_jointes_1..6, photo).
+    Chaque entrée contient : field, label, filename, download_url, id.
+    L'index _attachments est utilisé pour retrouver l'URL de téléchargement.
+    """
+    att_idx = _build_att_index(sub)
+    images  = []
+    for field, label in IMAGE_FIELDS.items():
+        raw = (sub.get(field) or '').strip()
+        if not raw:
+            continue
+        basename = raw.rsplit('/', 1)[-1]
+        att      = att_idx.get(basename, {})
+        images.append({
+            'field':        field,
+            'label':        label,
+            'filename':     basename,
+            'download_url': att.get('download_url', ''),
+            'id':           att.get('id'),
+        })
+    return images
+
+
+def _get_ninea(sub):
+    """Retourne le NINEA quelle que soit la variante de champ remplie."""
+    return str(
+        sub.get('ninea_classique') or
+        sub.get('ninea_allege') or
+        sub.get('ninea_rccm_classique_1') or
+        ''
+    )
+
+
+def _get_rccm(sub):
+    """Retourne le RCCM quelle que soit la variante de champ remplie."""
+    return str(
+        sub.get('rccm_classique') or
+        sub.get('rccm_allege') or
+        sub.get('ninea_rccm_classique_2') or
+        ''
+    )
+
+
 def _normalize_one(sub):
-    lat, lng    = _decode_gps(sub)
-    region_raw  = (sub.get('filtre_regions') or '').lower()
-    dept_raw    = sub.get('fitre_departs') or ''
+    lat, lng   = _decode_gps(sub)
+    region_raw = (sub.get('filtre_regions') or '').lower()
+    dept_raw   = sub.get('fitre_departs') or ''
+    profil_raw = str(sub.get('profil_marchand') or '')
+    pieces_raw = str(sub.get('pieces_dispos') or '')
+
+    # ── Infos agent (pulldata calculées par KoboToolbox) ─────────
+    # numero_marchand = téléphone du marchand (9 chiffres 71/76/77/78…)
+    # utilisé comme identifiant unique de la demande
     return {
+        # Identifiant demande
         'num_marchand_pull':       str(sub.get('numero_marchand') or ''),
-        'equipe':                  EQUIPE_MAP.get(str(sub.get('equipes') or ''), str(sub.get('equipes') or '')),
-        'num_opener':              str(sub.get('numero_opener') or ''),
+
+        # Agent collecteur
+        'num_agent':               str(sub.get('numero_agent') or ''),
+        'agent_id':                str(sub.get('agent_id_synthetique') or ''),
+        'agent_nom_prenom':        str(sub.get('agent_nom_prenom') or ''),
+        'equipe':                  str(sub.get('agent_equipe') or ''),
+        'team':                    str(sub.get('agent_team') or ''),
+
+        # Structure marchande
         'nom_structure_marchand':  str(sub.get('nom_structure') or ''),
-        'type_structure_marchand': TYPE_STRUCTURE_MAP.get(str(sub.get('type_structure') or ''), str(sub.get('type_structure') or '')),
-        'profil_marchand':         PROFIL_MAP.get(str(sub.get('profil_marchand') or ''), str(sub.get('profil_marchand') or '')),
+        'type_structure_marchand': TYPE_STRUCTURE_MAP.get(str(sub.get('type_structure') or ''),
+                                                          str(sub.get('type_structure') or '')),
+        'profil_marchand':         PROFIL_MAP.get(profil_raw, profil_raw),
+
+        # Identité
+        'nom_prenom_cni':          str(sub.get('nom_prenom_cni') or ''),
+        'cni_passeport':           str(sub.get('numero_cni') or ''),
+        'pieces_dispos':           PIECES_MAP.get(pieces_raw, pieces_raw),
+        'ninea':                   _get_ninea(sub),
+        'rccm':                    _get_rccm(sub),
+
+        # Contact
+        'numero_gerant':           str(sub.get('numero_gerant') or ''),
+        'email_gerant':            str(sub.get('email_gerant') or ''),
+
+        # Localisation
         'region':                  REGION_MAP.get(region_raw, region_raw.title()),
         'departement':             dept_raw.replace('_', ' ').title(),
         'adresse':                 str(sub.get('adresse') or ''),
         'latitude':                lat if lat is not None else '',
         'longitude':               lng if lng is not None else '',
-        'cni_passeport':           str(sub.get('numero_cni') or ''),
+
+        # Méta
         'date_remontee_marchand':  (sub.get('_submission_time') or '')[:10],
         '_submission_time':        sub.get('_submission_time') or '',
+        '_id':                     str(sub.get('_id') or ''),
+
+        # Pièces jointes images (nommées + labellisées)
+        'images':                  _extract_named_images(sub),
     }
 
 

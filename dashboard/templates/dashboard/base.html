@@ -311,6 +311,10 @@
        {% if request.resolver_match.url_name == 'dashboard_opener' %}active{% endif %}">
       <i class="bi bi-person-badge"></i> Suivi Opener
     </a>
+    <a href="{% url 'dashboard_qr' %}" class="sidebar-link
+       {% if request.resolver_match.url_name == 'dashboard_qr' %}active{% endif %}">
+      <i class="bi bi-qr-code"></i> Création QR
+    </a>
 
     <!-- Cartographie -->
     <div class="nav-section" style="margin-top:8px;">Cartographie</div>
