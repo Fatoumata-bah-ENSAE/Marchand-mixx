@@ -232,22 +232,49 @@ class Command(BaseCommand):
             self._preview_stats(traitements)
             return
 
-        # ── 4. Upsert en base ───────────────────────────────────────
+        # ── 4. Upsert en base (batchs pour tolérer Neon pooler) ─────
+        from django.db import connection, OperationalError
+        import time
+
+        BATCH_SIZE = 200
+        MAX_RETRIES = 5
+
         created = updated = 0
-        with transaction.atomic():
-            for num, data in traitements.items():
-                obj, is_new = TraitementQR.objects.update_or_create(
-                    num_marchand=num,
-                    defaults={
-                        'traitement':   data['traitement'],
-                        'raison_rejet': data['raison_rejet'],
-                        'statut_qr':    data['statut_qr'],
-                    },
-                )
-                if is_new:
-                    created += 1
-                else:
-                    updated += 1
+        items = list(traitements.items())
+        total = len(items)
+
+        for start in range(0, total, BATCH_SIZE):
+            batch = items[start:start + BATCH_SIZE]
+            for attempt in range(1, MAX_RETRIES + 1):
+                try:
+                    with transaction.atomic():
+                        for num, data in batch:
+                            obj, is_new = TraitementQR.objects.update_or_create(
+                                num_marchand=num,
+                                defaults={
+                                    'traitement':   data['traitement'],
+                                    'raison_rejet': data['raison_rejet'],
+                                    'statut_qr':    data['statut_qr'],
+                                },
+                            )
+                            if is_new:
+                                created += 1
+                            else:
+                                updated += 1
+                    break  # batch ok
+                except OperationalError as e:
+                    connection.close()  # force reconnect
+                    if attempt == MAX_RETRIES:
+                        raise
+                    wait = 2 ** attempt
+                    self.stdout.write(self.style.WARNING(
+                        f"  Connexion perdue (batch {start}-{start+len(batch)}), "
+                        f"tentative {attempt}/{MAX_RETRIES}, retry dans {wait}s..."
+                    ))
+                    time.sleep(wait)
+
+            done = min(start + BATCH_SIZE, total)
+            self.stdout.write(f"  progression : {done}/{total}")
 
         self.stdout.write(self.style.SUCCESS(
             f"\nImport terminé : {created} créés, {updated} mis à jour."
