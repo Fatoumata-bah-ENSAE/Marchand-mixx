@@ -1,9 +1,9 @@
 """
-Service KoBoToolbox — Formulaire 2 : SUIVI CREATION MARCHAND
+Service KoBoToolbox — Formulaire 2 : SUIVI POSE QR
 
-Même architecture que kobo_marchand_service :
-- _mem_rows fallback mémoire garantit qu'il n'y a jamais deux fetches simultanés
-- fetch_rows() ne déclenche JAMAIS de fetch API
+Doublons : plusieurs visites possibles par marchand → on garde la dernière.
+Normalisation : répare le mojibake latin-1→utf-8 et unifie la casse
+(MIXX→Mixx, DAKAR→Dakar, etc.).
 """
 import logging
 import threading
@@ -18,8 +18,9 @@ _CACHE_ROWS = 'kobo_opener_rows'
 _CACHE_TIME = 'kobo_opener_cached_at'
 
 _mem_rows: list | None = None
-_mem_time: str  | None = None
-_fetch_lock  = threading.Lock()
+_mem_time: str | None = None
+_last_error: str | None = None
+_fetch_lock = threading.Lock()
 _fetch_event = threading.Event()
 
 HEADERS = lambda: {
@@ -27,37 +28,96 @@ HEADERS = lambda: {
     'Accept': 'application/json',
 }
 
+EQUIPE_NORMALIZE = {
+    'mixx': 'Mixx', 'MIXX': 'Mixx', 'Mixx': 'Mixx',
+    'top image': 'Top Image', 'TOP IMAGE': 'Top Image',
+    'Top image': 'Top Image', 'Top Image': 'Top Image',
+}
+
+TYPE_STRUCTURE_NORMALIZE = {
+    'COMMERCE': 'COMMERCE', 'COMMEERCE': 'COMMERCE',
+    'SUPER MARCHE': 'SUPER MARCHE', 'SUPERMARCHE': 'SUPER MARCHE',
+    'RESTAURANT': 'RESTAURANT',
+    'PHARMACIE': 'PHARMACIE',
+    'AUTRE': 'AUTRE',
+}
+
+PROFIL_NORMALIZE = {
+    'ALLEGE': 'ALLEGE', 'Allege': 'ALLEGE', 'allege': 'ALLEGE',
+    'CLASSIQUE': 'CLASSIQUE', 'Classique': 'CLASSIQUE', 'classique': 'CLASSIQUE',
+}
+
 LABELS = {
-    'num_marchand_pull':       'N° Marchand',
-    'nom_structure_marchand':  'Nom structure',
+    'date_remontee_marchand': 'Date',
+    'num_marchand_pull':      'Numéro marchand',
+    'equipe':                 'Équipe',
+    'num_opener':             'Numéro opener',
+    'nom_structure_marchand': 'Nom structure',
     'type_structure_marchand': 'Type structure',
-    'profil_marchand':         'Profil',
-    'region':                  'Région',
-    'departement':             'Département',
-    'adresse':                 'Adresse',
-    'cni_passeport':           'CNI / Passeport',
-    'latitude_marchand':       'Lat. Marchand',
-    'longitude_marchand':      'Long. Marchand',
-    'latitude_opener':         'Lat. Opener',
-    'longitude_opener':        'Long. Opener',
-    'distance_m':              'Distance (m)',
-    'duree_visite_min':        'Durée (min)',
-    'date_suivi':              'Date suivi',
+    'profil_marchand':        'Profil',
+    'cni_passeport':          'CNI / Passeport',
+    'region':                 'Région',
+    'departement':            'Département',
+    'adresse':                'Adresse',
+    'date_depose':            'Date pose QR',
+    'distance_m':             'Distance (m)',
+    'photo_qr_url':           'Photo QR marchand',
 }
 
 
 def _fix_mojibake(text: str) -> str:
-    """
-    Répare les caractères corrompus causés par une lecture Latin-1 d'un fichier UTF-8.
-    Ex : 'ThiÃ¨s' → 'Thiès',  'gÃ©nÃ©rale' → 'générale'
-    Si le texte est déjà correct ou irrécupérable, le retourne tel quel.
-    """
+    """Répare 'ThiÃ¨s' → 'Thiès' (cas le plus fréquent dans ce formulaire)."""
     if not text:
         return text
     try:
         return text.encode('latin-1').decode('utf-8')
     except (UnicodeEncodeError, UnicodeDecodeError):
         return text
+
+
+def _clean_text(s: str) -> str:
+    """Fix mojibake + suppression espaces multiples + strip."""
+    s = _fix_mojibake(s)
+    return ' '.join(s.split()).strip()
+
+
+def _norm_region(s: str) -> str:
+    s = _clean_text(s)
+    if not s:
+        return s
+    # Normalisation casse : Title Case par mot, puis corrections explicites
+    t = s.title()
+    fixes = {
+        'St Louis':     'Saint-Louis',
+        'Saint Louis':  'Saint-Louis',
+        'Saint-Louis':  'Saint-Louis',
+        'Saintlouis':   'Saint-Louis',
+        'Thies':        'Thiès',
+        'Thiès':        'Thiès',
+        'Sedhiou':      'Sédhiou',
+        'Sédhiou':      'Sédhiou',
+        'Kedougou':     'Kédougou',
+        'Kédougou':     'Kédougou',
+    }
+    return fixes.get(t, t)
+
+
+def _norm_departement(s: str) -> str:
+    s = _clean_text(s)
+    if not s:
+        return s
+    t = s.title()
+    # On traite les accents comme la région
+    fixes = {
+        'Thies':       'Thiès',
+        'Sedhiou':     'Sédhiou',
+        'Kedougou':    'Kédougou',
+        'Guediawaye':  'Guédiawaye',
+        'Mbacke':      'Mbacké',
+        'Saintlouis':  'Saint-Louis',
+        'Saint Louis': 'Saint-Louis',
+    }
+    return fixes.get(t, t)
 
 
 def _decode_gps_field(raw):
@@ -71,40 +131,68 @@ def _decode_gps_field(raw):
     return None, None
 
 
+def _photo_url(sub):
+    """Retourne l'URL de la photo QR marchand si disponible."""
+    fname = str(sub.get('photo') or '').rsplit('/', 1)[-1]
+    if not fname:
+        return ''
+    for att in (sub.get('_attachments') or []):
+        basename = (att.get('filename', '') or '').rsplit('/', 1)[-1]
+        if basename == fname:
+            return att.get('download_url', '') or ''
+    return ''
+
+
 def _normalize_one(sub):
     lat_op = sub.get('user_latitude')
     lng_op = sub.get('user_longitude')
     if lat_op is None or lng_op is None:
         lat_op, lng_op = _decode_gps_field(sub.get('coordonnee_gps', ''))
-    duree_min = None
+
+    # Distance : filtre les aberrations (GPS à 0,0 → distance délirante)
     try:
-        t_start = (sub.get('start') or '')[:19]
-        t_end   = (sub.get('end')   or '')[:19]
-        if t_start and t_end:
-            ds = datetime.fromisoformat(t_start)
-            de = datetime.fromisoformat(t_end)
-            duree_min = round((de - ds).total_seconds() / 60, 1)
-    except Exception:
-        pass
+        d = float(sub.get('distance_m') or 0)
+        if 0 < d < 100000:
+            dist_m = round(d, 1)
+        else:
+            dist_m = ''
+    except (ValueError, TypeError):
+        dist_m = ''
+
+    eq_raw = _clean_text(str(sub.get('var_equipe') or ''))
+    equipe = EQUIPE_NORMALIZE.get(eq_raw, EQUIPE_NORMALIZE.get(eq_raw.lower(), eq_raw))
+
+    type_raw = _clean_text(str(sub.get('var_type_structure') or '')).upper()
+    type_struct = TYPE_STRUCTURE_NORMALIZE.get(type_raw, type_raw)
+
+    profil_raw = _clean_text(str(sub.get('var_profil_marchand') or ''))
+    profil = PROFIL_NORMALIZE.get(profil_raw, profil_raw.upper())
+
     return {
-        'num_marchand_pull':       str(sub.get('numero_marchand') or ''),
-        'nom_structure_marchand':  _fix_mojibake(str(sub.get('var_nom_structure') or '')),
-        'type_structure_marchand': _fix_mojibake(str(sub.get('var_type_structure') or '')),
-        'profil_marchand':         _fix_mojibake(str(sub.get('var_profil_marchand') or '')),
-        'region':                  _fix_mojibake(str(sub.get('var_region') or '')),
-        'departement':             _fix_mojibake(str(sub.get('var_departement') or '')),
-        'adresse':                 _fix_mojibake(str(sub.get('var_adresse') or '')),
-        'cni_passeport':           _fix_mojibake(str(sub.get('var_cni_passeport') or '')),
+        'num_marchand_pull':       str(sub.get('numero_marchand') or '').strip(),
+        'equipe':                  equipe,
+        'num_opener':              str(sub.get('var_num_opener') or ''),
+        'nom_structure_marchand':  _clean_text(str(sub.get('var_nom_structure') or '')),
+        'type_structure_marchand': type_struct,
+        'profil_marchand':         profil,
+        'cni_passeport':           _clean_text(str(sub.get('var_cni_passeport') or '')),
+        'region':                  _norm_region(str(sub.get('var_region') or '')),
+        'departement':             _norm_departement(str(sub.get('var_departement') or '')),
+        'adresse':                 _clean_text(str(sub.get('var_adresse') or '')),
         'latitude_marchand':       sub.get('var_latitude') or '',
         'longitude_marchand':      sub.get('var_longitude') or '',
         'latitude_opener':         lat_op if lat_op is not None else '',
         'longitude_opener':        lng_op if lng_op is not None else '',
-        'distance_m':              sub.get('distance_m') or '',
-        'duree_visite_min':        duree_min if duree_min is not None else '',
-        'date_suivi':              (sub.get('start') or '')[:10],
+        'distance_m':              dist_m,
+        'date_remontee_marchand':  _clean_text(str(sub.get('var_date_remontee_marchand') or '')),
+        'date_depose':             (sub.get('start') or '')[:10],
+        'photo_qr_url':            _photo_url(sub),
         '_submission_time':        sub.get('_submission_time') or '',
+        '_id':                     str(sub.get('_id') or ''),
     }
 
+
+# ── Cache ────────────────────────────────────────────────────────
 
 def is_cache_ready() -> bool:
     global _mem_rows
@@ -122,7 +210,6 @@ def is_cache_ready() -> bool:
 
 
 def fetch_rows() -> list:
-    """Retourne les rows depuis mémoire ou cache DB. Ne fait jamais de fetch API."""
     global _mem_rows
     if _mem_rows is not None:
         return _mem_rows
@@ -157,55 +244,65 @@ def start_background_fetch():
 
 
 def _do_fetch(limit=15000):
-    global _mem_rows, _mem_time
+    global _mem_rows, _mem_time, _last_error
+    _last_error = None
 
     base = settings.KOBO_BASE_URL.rstrip('/')
-    uid  = settings.KOBO_OPENER_ASSET_UID
+    uid = settings.KOBO_OPENER_ASSET_UID
     if not settings.KOBO_API_TOKEN or not uid:
-        logger.error("Opener : token ou UID manquant.")
+        _last_error = "Token ou UID KoboToolbox manquant dans .env"
+        logger.error("Opener : %s", _last_error)
+        _fetch_event.set()
         return
 
     rows = []
-    url  = f"{base}/api/v2/assets/{uid}/data/?format=json&limit=500"
+    url = f"{base}/api/v2/assets/{uid}/data/?format=json&limit=500"
     page = 0
 
     while url:
         try:
-            resp    = requests.get(url, headers=HEADERS(), timeout=30)
+            resp = requests.get(url, headers=HEADERS(), timeout=30)
             if resp.status_code in (401, 404):
-                logger.error("Opener : HTTP %s.", resp.status_code)
+                _last_error = (
+                    f"Kobo a répondu HTTP {resp.status_code} "
+                    f"(vérifier KOBO_API_TOKEN et KOBO_OPENER_ASSET_UID)"
+                )
+                logger.error("Opener : %s", _last_error)
+                _fetch_event.set()
                 return
             resp.raise_for_status()
-            data    = resp.json()
+            data = resp.json()
             results = data.get('results', [])
             rows.extend(_normalize_one(s) for s in results)
             del results
             resp.close()
-            url   = data.get('next')
+            url = data.get('next')
             page += 1
             if len(rows) >= limit:
                 break
         except requests.exceptions.ConnectionError:
-            logger.error("Opener : connexion impossible.")
+            _last_error = "Connexion à KoboToolbox impossible"
+            logger.error("Opener : %s", _last_error)
+            _fetch_event.set()
             return
         except Exception as e:
-            logger.error("Opener : erreur page %d : %s", page, e)
+            _last_error = f"Erreur page {page} : {e}"
+            logger.error("Opener : %s", _last_error)
+            _fetch_event.set()
             return
 
     if not rows:
-        logger.warning("Opener : aucune donnée reçue.")
+        _last_error = "Aucune donnée reçue de Kobo"
+        logger.warning("Opener : %s", _last_error)
+        _fetch_event.set()
         return
 
     logger.info("Opener : %d rows normalisées.", len(rows))
     now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
 
-    # Mémoire en premier (toujours disponible)
     _mem_rows = rows
     _mem_time = now_str
     _fetch_event.set()
-    logger.info("Opener : données disponibles en mémoire.")
-
-    # Cache DB (optionnel)
     _try_store_cache(rows, now_str)
 
 
@@ -213,7 +310,7 @@ def _try_store_cache(rows, now_str):
     timeout = getattr(settings, 'KOBO_CACHE_TIMEOUT', 14400)
     for attempt in range(2):
         try:
-            cache.set(_CACHE_ROWS, rows,    timeout=timeout)
+            cache.set(_CACHE_ROWS, rows, timeout=timeout)
             cache.set(_CACHE_TIME, now_str, timeout=timeout + 86400)
             logger.info("Opener : %d rows en cache DB.", len(rows))
             return
@@ -250,6 +347,14 @@ def get_cache_timestamp():
         return None
 
 
+def get_last_error() -> str | None:
+    return _last_error
+
+
+def is_fetch_running() -> bool:
+    return _fetch_lock.locked()
+
+
 def invalidate_cache():
     global _mem_rows, _mem_time
     _mem_rows = None
@@ -263,64 +368,20 @@ def invalidate_cache():
     logger.info("Cache opener invalidé.")
 
 
-def compute_kpis(rows):
-    if not rows:
-        return _empty_kpis()
-    total             = len(rows)
-    marchands_uniques = len(set(r['num_marchand_pull'] for r in rows if r['num_marchand_pull']))
-    avec_gps          = sum(1 for r in rows if r.get('latitude_opener') not in ('', None))
-    distances = []
+def deduplicate_last(rows: list) -> list:
+    """
+    Garde la dernière visite par num_marchand_pull
+    (comparaison sur _submission_time, plus récent = gagnant).
+    """
+    latest: dict = {}
+    extras: list = []
     for r in rows:
-        try:
-            d = float(r.get('distance_m') or 0)
-            if 0 < d < 100000:
-                distances.append(d)
-        except (ValueError, TypeError):
-            pass
-    dist_moy  = round(sum(distances) / len(distances), 1) if distances else 0
-    durees    = [r['duree_visite_min'] for r in rows if r.get('duree_visite_min') not in ('', None)]
-    duree_moy = round(sum(durees) / len(durees), 1) if durees else 0
-    regions   = {}
-    for r in rows:
-        reg = r.get('region') or 'Non renseigné'
-        regions[reg] = regions.get(reg, 0) + 1
-    top_regions = sorted(regions.items(), key=lambda x: x[1], reverse=True)
-    types = {}
-    for r in rows:
-        t = r.get('type_structure_marchand') or 'Non renseigné'
-        types[t] = types.get(t, 0) + 1
-    profils = {}
-    for r in rows:
-        p = r.get('profil_marchand') or 'Non renseigné'
-        profils[p] = profils.get(p, 0) + 1
-    mois_counts = {}
-    for r in rows:
-        d = (r.get('date_suivi') or r.get('_submission_time') or '')[:7]
-        if d and len(d) == 7:
-            mois_counts[d] = mois_counts.get(d, 0) + 1
-    mois_sorted = sorted(mois_counts.items())
-    visites_par_marchand = {}
-    for r in rows:
-        m   = r.get('num_marchand_pull') or 'Inconnu'
-        nom = r.get('nom_structure_marchand') or m
-        key = f"{nom} ({m})"
-        visites_par_marchand[key] = visites_par_marchand.get(key, 0) + 1
-    top_marchands = sorted(visites_par_marchand.items(), key=lambda x: x[1], reverse=True)[:8]
-    return {
-        'total': total, 'marchands_uniques': marchands_uniques, 'avec_gps': avec_gps,
-        'taux_gps': round(avec_gps / total * 100, 1) if total else 0,
-        'dist_moy': dist_moy, 'duree_moy': duree_moy, 'nb_regions': len(regions),
-        'top_regions': top_regions[:10], 'types': types, 'profils': profils,
-        'top_marchands': top_marchands,
-        'mois_labels': [m[0] for m in mois_sorted], 'mois_values': [m[1] for m in mois_sorted],
-        'region_labels': [r[0] for r in top_regions[:10]], 'region_values': [r[1] for r in top_regions[:10]],
-    }
-
-
-def _empty_kpis():
-    return {
-        'total': 0, 'marchands_uniques': 0, 'avec_gps': 0, 'taux_gps': 0,
-        'dist_moy': 0, 'duree_moy': 0, 'nb_regions': 0, 'top_regions': [],
-        'types': {}, 'profils': {}, 'top_marchands': [],
-        'mois_labels': [], 'mois_values': [], 'region_labels': [], 'region_values': [],
-    }
+        num = (r.get('num_marchand_pull') or '').strip()
+        if not num:
+            extras.append(r)
+            continue
+        t = r.get('_submission_time') or ''
+        prev = latest.get(num)
+        if prev is None or (r.get('_submission_time') or '') > (prev.get('_submission_time') or ''):
+            latest[num] = r
+    return list(latest.values()) + extras

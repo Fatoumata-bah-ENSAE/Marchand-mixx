@@ -311,8 +311,8 @@
        {% if request.resolver_match.url_name == 'dashboard_opener' %}active{% endif %}">
       <i class="bi bi-person-badge"></i> Suivi Opener
     </a>
-    <a href="{% url 'dashboard_qr' %}" class="sidebar-link
-       {% if request.resolver_match.url_name == 'dashboard_qr' %}active{% endif %}">
+    <a href="{% url 'qr_creation' %}" class="sidebar-link
+       {% if request.resolver_match.url_name == 'qr_creation' %}active{% endif %}">
       <i class="bi bi-qr-code"></i> Création QR
     </a>
 
@@ -321,15 +321,6 @@
     <a href="{% url 'carto_marchand' %}" class="sidebar-link
        {% if request.resolver_match.url_name == 'carto_marchand' %}active{% endif %}">
       <i class="bi bi-pin-map-fill"></i> Carte Marchands
-    </a>
-
-    <!-- Données -->
-    <div class="nav-section" style="margin-top:8px;">Données</div>
-    <a href="{% url 'export_marchand' %}" class="sidebar-link">
-      <i class="bi bi-file-earmark-excel-fill"></i> Export Marchands
-    </a>
-    <a href="{% url 'export_opener' %}" class="sidebar-link">
-      <i class="bi bi-file-earmark-excel"></i> Export Opener
     </a>
 
     <!-- Administration (staff seulement) -->

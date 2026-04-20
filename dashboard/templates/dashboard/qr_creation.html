@@ -6,486 +6,369 @@
 
 {% block extra_css %}
 <style>
-  /* ── Badges traitement ──────────────────────────────────────── */
-  .badge-valide     { background: rgba(40,199,111,.15);  color: #1a8a45; border: 1px solid rgba(40,199,111,.3); }
-  .badge-rejete     { background: rgba(234,84,85,.12);   color: #c0392b; border: 1px solid rgba(234,84,85,.3); }
-  .badge-non-traite { background: rgba(255,159,67,.12);  color: #b35900; border: 1px solid rgba(255,159,67,.3); }
-  .traitement-badge {
-    display: inline-block; padding: 3px 10px; border-radius: 20px;
-    font-size: .75rem; font-weight: 600; white-space: nowrap;
+  .filter-bar {
+    background:#fff; border-radius:var(--card-radius);
+    padding:14px 18px; box-shadow:0 2px 16px rgba(27,20,100,.07);
+    margin-bottom:20px;
   }
-
-  /* ── Contrôles inline ───────────────────────────────────────── */
-  .select-traitement {
-    border: 1.5px solid #dde; border-radius: 8px;
-    font-family: 'Poppins', sans-serif; font-size: .78rem;
-    padding: 4px 8px; background: white; cursor: pointer;
-    min-width: 118px; transition: border-color .2s;
+  .filter-bar select {
+    border:1.5px solid #dde; border-radius:8px;
+    padding:7px 12px; font-size:.85rem;
+    font-family:'Poppins',sans-serif; background:#fff;
+    min-width:140px;
   }
-  .select-traitement:focus { border-color: var(--mixx-blue); outline: none; }
-  .select-traitement.valide  { border-color: #28c76f; background: rgba(40,199,111,.06); }
-  .select-traitement.rejete  { border-color: #ea5455; background: rgba(234,84,85,.06); }
-
-  .select-qr {
-    border: 1.5px solid #dde; border-radius: 8px;
-    font-family: 'Poppins', sans-serif; font-size: .78rem;
-    padding: 4px 8px; background: white; cursor: pointer;
-    min-width: 72px; transition: border-color .2s;
+  .filter-bar label {
+    font-size:.72rem; font-weight:600;
+    color:#666; text-transform:uppercase;
+    letter-spacing:.03em; margin-bottom:3px; display:block;
   }
-  .select-qr.oui { border-color: #00cfe8; background: rgba(0,207,232,.06); }
-
-  .input-raison {
-    border: 1.5px solid #ea5455; border-radius: 8px;
-    font-family: 'Poppins', sans-serif; font-size: .76rem;
-    padding: 4px 8px; background: rgba(234,84,85,.04);
-    width: 100%; min-width: 155px; resize: vertical;
+  .thumb {
+    width:42px; height:42px; object-fit:cover;
+    border-radius:6px; cursor:pointer; border:1px solid #dde;
   }
-  .input-raison:focus { border-color: #c0392b; outline: none; }
-
-  .raison-wrapper { display: none; margin-top: 5px; }
-  .raison-wrapper.visible { display: block; }
-
-  /* ── Galerie images ─────────────────────────────────────────── */
-  .img-gallery { display: flex; flex-wrap: wrap; gap: 4px; }
-  .img-item    { display: flex; flex-direction: column; align-items: center; gap: 2px; }
-  .img-item label {
-    font-size: .62rem; color: #888; font-weight: 600;
-    text-align: center; max-width: 68px; line-height: 1.1;
-    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  .thumb:hover { border-color:var(--yas-yellow); }
+  .statut-select {
+    border:1px solid #dde; border-radius:6px;
+    padding:3px 8px; font-size:.8rem; font-family:'Poppins',sans-serif;
+    width:170px;
   }
-  .kobo-thumb {
-    width: 64px; height: 52px; object-fit: cover;
-    border-radius: 5px; cursor: zoom-in;
-    border: 2px solid #eee; transition: border-color .2s, transform .18s;
+  .dt-save-ok { background:#d1fae5 !important; transition:background .6s; }
+  .dt-save-ko { background:#fee2e2 !important; transition:background .6s; }
+  .nav-tabs-mixx .nav-link {
+    color: var(--mixx-blue); font-weight: 600; border-radius: 10px 10px 0 0;
+    border: none; padding: 10px 22px;
   }
-  .kobo-thumb:hover { border-color: var(--mixx-blue); transform: scale(1.1); }
-  .no-image { color: #ccc; font-size: .72rem; font-style: italic; }
-
-  /* ── Indicateur de sauvegarde ───────────────────────────────── */
-  .save-ind {
-    display: inline-block; font-size: .68rem; font-weight: 600;
-    padding: 2px 7px; border-radius: 10px; margin-left: 4px;
-    opacity: 0; transition: opacity .25s;
+  .nav-tabs-mixx .nav-link.active {
+    background: white; color: var(--mixx-blue);
+    border-bottom: 3px solid var(--yas-yellow);
   }
-  .save-ind.saving { opacity: 1; background: rgba(255,192,0,.2); color: #b38600; }
-  .save-ind.saved  { opacity: 1; background: rgba(40,199,111,.15); color: #1a8a45; }
-  .save-ind.error  { opacity: 1; background: rgba(234,84,85,.15); color: #c0392b; }
-
-  /* ── Modal image ────────────────────────────────────────────── */
-  #imgModal .modal-dialog { max-width: min(92vw, 900px); }
-  #imgModal img { max-width: 100%; max-height: 78vh; object-fit: contain; border-radius: 8px; }
-  #imgModalLabel { font-size: .78rem; color: rgba(255,255,255,.6); }
-
-  /* ── Table ──────────────────────────────────────────────────── */
-  #dataTableQR thead th {
-    background: var(--mixx-blue) !important;
-    color: white; font-weight: 600; border: none;
-    white-space: nowrap; font-size: .79rem;
+  .imp-date, .imp-nombre {
+    border:1px solid #dde; border-radius:6px;
+    padding:3px 8px; font-size:.85rem;
   }
-  #dataTableQR tbody tr:hover { background: rgba(27,20,100,.03); }
-  #dataTableQR td { vertical-align: middle; }
-  .col-imgs      { min-width: 160px; }
-  .col-trait     { min-width: 148px; }
-  .col-raison    { min-width: 180px; }
 </style>
 {% endblock %}
 
-{% block topbar_actions %}
-<button class="btn-refresh" onclick="location.reload()">
-  <i class="bi bi-arrow-clockwise"></i> Actualiser
-</button>
-<a href="{% url 'qr_generer_dossiers' %}" class="btn-export" style="background:#28c76f;">
-  <i class="bi bi-folder-fill"></i> Générer dossiers ZIP
-</a>
-{% endblock %}
-
 {% block content %}
-
-<!-- ── En-tête ──────────────────────────────────────────────── -->
-<div class="page-header">
-  <h1>
-    <i class="bi bi-qr-code me-2" style="color:var(--yas-yellow);"></i>
-    Traitement des demandes de création QR
-  </h1>
-  <p>
-    Formulaire — Demandes de création marchand &bull;
-    <strong style="color:var(--mixx-blue);">{{ nb_rows }}</strong> dossiers
-  </p>
-</div>
-
-<!-- ── KPI Cards ─────────────────────────────────────────────── -->
-<div class="row g-3 mb-4">
-
-  <div class="col-6 col-md-4 col-xl-2">
-    <div class="kpi-card">
-      <div class="kpi-icon blue"><i class="bi bi-files"></i></div>
-      <div class="kpi-value">{{ kpis.total }}</div>
-      <div class="kpi-label">Total dossiers</div>
-    </div>
-  </div>
-
-  <div class="col-6 col-md-4 col-xl-2">
-    <div class="kpi-card green">
-      <div class="kpi-icon green"><i class="bi bi-check-circle-fill"></i></div>
-      <div class="kpi-value">{{ kpis.valides }}</div>
-      <div class="kpi-label">Validés</div>
-      <span class="kpi-badge up">{{ kpis.taux_validation }}%</span>
-    </div>
-  </div>
-
-  <div class="col-6 col-md-4 col-xl-2">
-    <div class="kpi-card red">
-      <div class="kpi-icon red"><i class="bi bi-x-circle-fill"></i></div>
-      <div class="kpi-value">{{ kpis.rejetes }}</div>
-      <div class="kpi-label">Rejetés</div>
-    </div>
-  </div>
-
-  <div class="col-6 col-md-4 col-xl-2">
-    <div class="kpi-card orange">
-      <div class="kpi-icon orange"><i class="bi bi-hourglass-split"></i></div>
-      <div class="kpi-value">{{ kpis.non_traites }}</div>
-      <div class="kpi-label">Non traités</div>
-      <span class="kpi-badge warn">{{ kpis.taux_traitement }}% traités</span>
-    </div>
-  </div>
-
-  <div class="col-6 col-md-4 col-xl-2">
-    <div class="kpi-card teal">
-      <div class="kpi-icon teal"><i class="bi bi-qr-code-scan"></i></div>
-      <div class="kpi-value">{{ kpis.qr_generes }}</div>
-      <div class="kpi-label">QR générés</div>
-    </div>
-  </div>
-
-  <div class="col-6 col-md-4 col-xl-2">
-    <div class="kpi-card yellow">
-      <div class="kpi-icon yellow"><i class="bi bi-clock-history"></i></div>
-      <div class="kpi-value">{{ kpis.qr_restants }}</div>
-      <div class="kpi-label">QR en attente</div>
-      <span class="kpi-badge info">Validés sans QR</span>
-    </div>
-  </div>
-
-</div>
-
-<!-- ── Graphiques ─────────────────────────────────────────────── -->
-<div class="row g-3 mb-4">
-  <div class="col-12 col-md-6">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-pie-chart-fill me-1"></i>Répartition des traitements</div>
-      <canvas id="chartTraitement" height="200"></canvas>
-    </div>
-  </div>
-  <div class="col-12 col-md-6">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-qr-code me-1"></i>Statut génération QR</div>
-      <canvas id="chartQR" height="200"></canvas>
-    </div>
+<div class="page-header d-flex align-items-start justify-content-between flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-qr-code me-2" style="color:var(--yas-yellow);"></i>Création QR</h1>
+    <p>Gestion des QR codes à générer et suivi des impressions physiques</p>
   </div>
 </div>
 
-<!-- ── Tableau de données ─────────────────────────────────────── -->
-<div class="table-card">
-  <div class="table-header mb-3">
-    <div class="table-title">
-      <i class="bi bi-table me-1"></i>Dossiers de création QR
-    </div>
-    <!-- Filtres rapides -->
-    <div class="d-flex gap-2 flex-wrap">
-      <button class="btn-export btn btn-sm" onclick="filtrer('all')"         id="flt-all">Tous</button>
-      <button class="btn-export btn btn-sm" style="background:#28c76f;" onclick="filtrer('valide')"     id="flt-valide">✔ Validés</button>
-      <button class="btn-export btn btn-sm" style="background:#ea5455;" onclick="filtrer('rejete')"     id="flt-rejete">✖ Rejetés</button>
-      <button class="btn-export btn btn-sm" style="background:#ff9f43;" onclick="filtrer('non_traite')" id="flt-non">⏳ Non traités</button>
-    </div>
-  </div>
+<!-- ── ONGLETS ──────────────────────────────────────────── -->
+<ul class="nav nav-tabs nav-tabs-mixx mb-3" role="tablist">
+  <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-gestion" type="button">
+    <i class="bi bi-gear"></i> Gestion QR
+  </button></li>
+  <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-impressions" type="button">
+    <i class="bi bi-printer"></i> Suivi impressions QR
+  </button></li>
+</ul>
 
-  <div class="table-responsive">
-    <table id="dataTableQR"
-           class="table table-hover table-bordered align-middle w-100"
-           style="font-size:.8rem;">
-      <thead>
-        <tr>
-          <!-- Identification -->
-          <th>N° Marchand<br><small style="font-weight:400;opacity:.7">(Tél)</small></th>
-          <th>N° Agent</th>
-          <th>ID Agent</th>
-          <th>Agent</th>
-          <th>Équipe</th>
-          <th>Team</th>
-          <!-- Structure -->
-          <th>Nom structure</th>
-          <th>Type</th>
-          <th>Profil</th>
-          <!-- Identité -->
-          <th>Nom/Prénom CNI</th>
-          <th>CNI / Passeport</th>
-          <th>Pièces dispos</th>
-          <th>NINEA</th>
-          <th>RCCM</th>
-          <!-- Contact -->
-          <th>Contact gérant</th>
-          <th>Email gérant</th>
-          <!-- Localisation -->
-          <th>Région</th>
-          <th>Département</th>
-          <th>Adresse</th>
-          <!-- Photos -->
-          <th class="col-imgs">Photos</th>
-          <!-- Date -->
-          <th>Date remontée</th>
-          <!-- Colonnes de traitement (éditables) -->
-          <th class="col-trait">Traitement</th>
-          <th class="col-raison">Raison rejet</th>
-          <th>QR généré</th>
-          <th>Dernière MàJ</th>
-        </tr>
-      </thead>
-      <tbody></tbody>
-    </table>
-  </div>
-</div>
+<div class="tab-content">
+  <!-- ══════════════════ SOUS-ONGLET A ══════════════════ -->
+  <div class="tab-pane fade show active" id="tab-gestion">
 
-<!-- ── Modal image ───────────────────────────────────────────── -->
-<div class="modal fade" id="imgModal" tabindex="-1">
-  <div class="modal-dialog modal-dialog-centered">
-    <div class="modal-content border-0"
-         style="background:rgba(15,12,50,.92); border-radius:14px;">
-      <div class="modal-header border-0 pb-1 pt-3 px-4">
-        <div>
-          <span class="text-white fw-700" id="imgModalTitle" style="font-size:.95rem;"></span><br>
-          <span id="imgModalLabel"></span>
+    <!-- Filtres -->
+    <form method="get" class="filter-bar d-flex flex-wrap gap-3 align-items-end">
+      <div>
+        <label>Profil</label>
+        <select name="profil" onchange="this.form.submit()">
+          <option value="">Tous</option>
+          {% for o in opts_profil %}
+          <option value="{{ o }}" {% if filters.profil == o %}selected{% endif %}>{{ o }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Type structure</label>
+        <select name="type" onchange="this.form.submit()">
+          <option value="">Tous</option>
+          {% for o in opts_type %}
+          <option value="{{ o }}" {% if filters.type == o %}selected{% endif %}>{{ o }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label>Région</label>
+        <select name="region" onchange="this.form.submit()">
+          <option value="">Toutes</option>
+          {% for o in opts_region %}
+          <option value="{{ o }}" {% if filters.region == o %}selected{% endif %}>{{ o }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <a href="{% url 'qr_creation' %}" class="btn btn-sm btn-outline-secondary" style="border-radius:8px;">
+        <i class="bi bi-x-circle"></i> Réinitialiser
+      </a>
+    </form>
+
+    <!-- KPIs -->
+    <div class="row g-3 mb-4">
+      <div class="col-6 col-md-3">
+        <div class="kpi-card green">
+          <div class="kpi-icon green"><i class="bi bi-check-circle-fill"></i></div>
+          <div class="kpi-value">{{ kpis.valides }}</div>
+          <div class="kpi-label">Marchands validés</div>
         </div>
-        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
       </div>
-      <div class="modal-body text-center px-4 pb-4">
-        <img id="imgModalSrc" src="" alt="Photo"/>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card yellow">
+          <div class="kpi-icon yellow"><i class="bi bi-qr-code-scan"></i></div>
+          <div class="kpi-value">{{ kpis.generes }}</div>
+          <div class="kpi-label">QR générés</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card red">
+          <div class="kpi-icon red"><i class="bi bi-exclamation-triangle-fill"></i></div>
+          <div class="kpi-value">{{ kpis.erreurs }}</div>
+          <div class="kpi-label">Aucun QR associé</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card">
+          <div class="kpi-icon blue"><i class="bi bi-percent"></i></div>
+          <div class="kpi-value">{{ kpis.ratio }}%</div>
+          <div class="kpi-label">Taux QR générés</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Graphs -->
+    <div class="row g-3 mb-4">
+      <div class="col-lg-4">
+        <div class="chart-card"><div class="chart-title">QR générés par profil</div>
+          <canvas id="chartGenProfil" height="220"></canvas>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="chart-card"><div class="chart-title">QR générés par type</div>
+          <canvas id="chartGenType" height="220"></canvas>
+        </div>
+      </div>
+      <div class="col-lg-4">
+        <div class="chart-card"><div class="chart-title">QR générés par région</div>
+          <canvas id="chartGenRegion" height="220"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <!-- Table -->
+    <div class="table-card">
+      <div class="table-header">
+        <div class="table-title">Marchands validés — Statut QR</div>
+      </div>
+      <div class="table-responsive">
+        <table id="dataTableQR" class="table table-hover" style="width:100%">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Numéro marchand</th>
+              <th>Nom structure</th>
+              <th>Type</th>
+              <th>Profil</th>
+              <th>Région</th>
+              <th>Département</th>
+              <th>Adresse</th>
+              <th>NINEA</th>
+              <th>RCCM</th>
+              <th>Contact gérant</th>
+              <th>Statut QR</th>
+            </tr>
+          </thead>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ══════════════════ SOUS-ONGLET B ══════════════════ -->
+  <div class="tab-pane fade" id="tab-impressions">
+    <div class="row g-3 mb-4">
+      <div class="col-md-4">
+        <div class="kpi-card yellow">
+          <div class="kpi-icon yellow"><i class="bi bi-printer"></i></div>
+          <div class="kpi-value" id="kpiTotalImprimes">{{ total_imprimes }}</div>
+          <div class="kpi-label">Total QR imprimés</div>
+        </div>
+      </div>
+      <div class="col-md-8">
+        <div class="chart-card"><div class="chart-title">Ajouter une impression</div>
+          <form id="formImpression" class="d-flex flex-wrap gap-2 align-items-end">
+            <div>
+              <label class="form-label small">Date</label>
+              <input type="date" id="impDate" class="imp-date" required>
+            </div>
+            <div>
+              <label class="form-label small">Nombre</label>
+              <input type="number" id="impNombre" class="imp-nombre" min="0" required>
+            </div>
+            <button type="submit" class="btn-export">
+              <i class="bi bi-plus-circle"></i> Ajouter
+            </button>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <div class="table-card">
+      <div class="table-header">
+        <div class="table-title">Historique des impressions</div>
+      </div>
+      <div class="table-responsive">
+        <table id="dataTableImp" class="table table-hover" style="width:100%">
+          <thead>
+            <tr>
+              <th>Date</th>
+              <th>Nombre</th>
+              <th style="width:120px;">Actions</th>
+            </tr>
+          </thead>
+        </table>
       </div>
     </div>
   </div>
 </div>
-
 {% endblock %}
 
 {% block extra_js %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
-/* ══════════════════════════════════════════════════════════════
-   Données Django → JS
-══════════════════════════════════════════════════════════════ */
-const qrRows           = {{ rows_json|safe }};
-const traitementLabels = {{ traitement_labels_j|safe }};
-const traitementValues = {{ traitement_values_j|safe }};
-const qrLabels         = {{ qr_labels_j|safe }};
-const qrValues         = {{ qr_values_j|safe }};
+const ROWS        = {{ rows_json|safe }};
+const IMPRESSIONS = {{ impressions_json|safe }};
+const CSRF        = '{{ csrf_token }}';
+const PALETTE     = ['#1B1464','#FFC000','#3D2B8E','#2D2391','#00cfe8','#28c76f','#ff9f43','#ea5455','#9c27b0','#795548'];
 
-Chart.defaults.font.family = 'Poppins';
-const BLUE = '#1B1464', YELLOW = '#FFC000', PURPLE = '#3D2B8E',
-      GREEN = '#28c76f', RED = '#ea5455', ORANGE = '#ff9f43', TEAL = '#00cfe8';
-
-/* ── Graphiques ─────────────────────────────────────────────── */
-new Chart(document.getElementById('chartTraitement'), {
-  type: 'doughnut',
-  data: { labels: traitementLabels,
-          datasets: [{ data: traitementValues, backgroundColor: [GREEN, RED, ORANGE], borderWidth: 2 }] },
-  options: { responsive:true, maintainAspectRatio:true, cutout:'62%',
-             plugins:{ legend:{ position:'bottom', labels:{ padding:12, font:{size:12} } } } }
-});
-new Chart(document.getElementById('chartQR'), {
-  type: 'doughnut',
-  data: { labels: qrLabels,
-          datasets: [{ data: qrValues, backgroundColor: [TEAL, YELLOW], borderWidth: 2 }] },
-  options: { responsive:true, maintainAspectRatio:true, cutout:'62%',
-             plugins:{ legend:{ position:'bottom', labels:{ padding:12, font:{size:12} } } } }
-});
-
-/* ── Helpers rendu ──────────────────────────────────────────── */
-function renderPhotos(images) {
-  if (!images || !images.length)
-    return '<span class="no-image"><i class="bi bi-image"></i> Aucune</span>';
-
-  return '<div class="img-gallery">' + images.map(img => {
-    if (!img.download_url)
-      return `<div class="img-item"><span class="no-image" title="${img.label}">${img.label}</span></div>`;
-    const proxyUrl = `/api/kobo-image/?url=${encodeURIComponent(img.download_url)}`;
-    return `
-      <div class="img-item">
-        <img src="${proxyUrl}" class="kobo-thumb"
-             onclick="ouvrirImage('${proxyUrl}','${escJs(img.label)}','${escJs(img.filename)}')"
-             onerror="this.outerHTML='<span class=\\'no-image\\'>${escJs(img.label)}</span>'"
-             title="${escJs(img.label)} — ${escJs(img.filename)}"/>
-        <label>${img.label}</label>
-      </div>`;
-  }).join('') + '</div>';
+function postJSON(url, payload) {
+  return fetch(url, {
+    method:'POST', credentials:'same-origin',
+    headers:{'Content-Type':'application/json','X-CSRFToken':CSRF},
+    body: JSON.stringify(payload),
+  }).then(r => r.json().then(d => ({ok:r.ok, data:d})));
+}
+function dateFr(iso) {
+  if (!iso || iso.length < 10) return '';
+  const [y,m,d] = iso.substring(0,10).split('-');
+  return `${d}/${m}/${y}`;
 }
 
-function escJs(s) { return (s || '').replace(/\\/g,'\\\\').replace(/'/g,"\\'").replace(/"/g,'\\"'); }
-
-function ouvrirImage(src, label, filename) {
-  document.getElementById('imgModalSrc').src         = src;
-  document.getElementById('imgModalTitle').textContent = label   || 'Photo';
-  document.getElementById('imgModalLabel').textContent  = filename || '';
-  new bootstrap.Modal(document.getElementById('imgModal')).show();
+// ── Sous-onglet A : DataTable + statut_qr éditable
+function statutSelect(row) {
+  const v = row.statut_qr || '';
+  return `<select class="statut-select" data-num="${row.num_marchand_pull}">
+    <option value=""                 ${v===''                ?'selected':''}>—</option>
+    <option value="généré"           ${v==='généré'          ?'selected':''}>Généré</option>
+    <option value="Aucun QR associé" ${v==='Aucun QR associé'?'selected':''}>Aucun QR associé</option>
+  </select>`;
 }
 
-/* ══════════════════════════════════════════════════════════════
-   DataTable
-══════════════════════════════════════════════════════════════ */
-// Index de colonne pour la colonne "traitement" (0-based)
-// Doit correspondre à l'ordre des colonnes du thead.
-const COL_TRAITEMENT = 21;
-
-let dtQR;
-$(document).ready(function () {
-  dtQR = $('#dataTableQR').DataTable({
-    data: qrRows,
-    columns: [
-      /* 0  */ { data:'num_marchand_pull',       defaultContent:'—' },
-      /* 1  */ { data:'num_agent',               defaultContent:'—' },
-      /* 2  */ { data:'agent_id',                defaultContent:'—' },
-      /* 3  */ { data:'agent_nom_prenom',         defaultContent:'—' },
-      /* 4  */ { data:'equipe',                  defaultContent:'—' },
-      /* 5  */ { data:'team',                    defaultContent:'—' },
-      /* 6  */ { data:'nom_structure_marchand',  defaultContent:'—' },
-      /* 7  */ { data:'type_structure_marchand', defaultContent:'—' },
-      /* 8  */ { data:'profil_marchand',         defaultContent:'—' },
-      /* 9  */ { data:'nom_prenom_cni',          defaultContent:'—' },
-      /* 10 */ { data:'cni_passeport',           defaultContent:'—' },
-      /* 11 */ { data:'pieces_dispos',           defaultContent:'—' },
-      /* 12 */ { data:'ninea',                   defaultContent:'—' },
-      /* 13 */ { data:'rccm',                    defaultContent:'—' },
-      /* 14 */ { data:'numero_gerant',           defaultContent:'—' },
-      /* 15 */ { data:'email_gerant',            defaultContent:'—' },
-      /* 16 */ { data:'region',                  defaultContent:'—' },
-      /* 17 */ { data:'departement',             defaultContent:'—' },
-      /* 18 */ { data:'adresse',                 defaultContent:'—' },
-
-      /* 19 — Photos */
-      { data:'images', orderable:false, searchable:false, className:'col-imgs',
-        render: (imgs) => renderPhotos(imgs) },
-
-      /* 20 */ { data:'date_remontee_marchand',  defaultContent:'—' },
-
-      /* 21 — Traitement (éditable) */
-      { data:'traitement', className:'col-trait',
-        render:(val, type, row) => {
-          if (type !== 'display') return val || 'non_traite';
-          const num = row.num_marchand_pull || '';
-          const sel = val || 'non_traite';
-          return `<select class="select-traitement ${sel}"
-                          data-num="${num}" onchange="onTraitement(this)">
-                    <option value="non_traite" ${sel==='non_traite'?'selected':''}>⏳ Non traité</option>
-                    <option value="valide"     ${sel==='valide'    ?'selected':''}>✔ Validé</option>
-                    <option value="rejete"     ${sel==='rejete'    ?'selected':''}>✖ Rejeté</option>
-                  </select>
-                  <span class="save-ind" id="ind-t-${num}"></span>`;
-        }
-      },
-
-      /* 22 — Raison rejet (conditionnelle) */
-      { data:'raison_rejet', orderable:false, searchable:false, className:'col-raison',
-        render:(val, type, row) => {
-          if (type !== 'display') return val || '';
-          const num     = row.num_marchand_pull || '';
-          const visible = (row.traitement === 'rejete') ? 'visible' : '';
-          return `<div class="raison-wrapper ${visible}" id="rw-${num}">
-                    <textarea class="input-raison" rows="2"
-                              data-num="${num}" onblur="onRaison(this)"
-                              placeholder="Motif du rejet…">${(val||'').replace(/</g,'&lt;')}</textarea>
-                    <span class="save-ind" id="ind-r-${num}"></span>
-                  </div>`;
-        }
-      },
-
-      /* 23 — QR généré */
-      { data:'qr_genere',
-        render:(val, type, row) => {
-          if (type !== 'display') return val ? 'Oui' : 'Non';
-          const num = row.num_marchand_pull || '';
-          const sel = val ? 'oui' : 'non';
-          return `<select class="select-qr ${sel}"
-                          data-num="${num}" onchange="onQr(this)">
-                    <option value="non" ${!val?'selected':''}>Non</option>
-                    <option value="oui" ${val ?'selected':''}>Oui</option>
-                  </select>
-                  <span class="save-ind" id="ind-q-${num}"></span>`;
-        }
-      },
-
-      /* 24 */ { data:'updated_at', defaultContent:'—' },
-    ],
-
-    dom: '<"d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2"Bf>rtip',
-    buttons: [
-      { extend:'excelHtml5', text:'<i class="bi bi-file-earmark-excel me-1"></i>Excel',
-        className:'dt-button', filename:'qr_creation_mixx' },
-      { extend:'csvHtml5',   text:'<i class="bi bi-filetype-csv me-1"></i>CSV',
-        className:'dt-button', filename:'qr_creation_mixx' },
-      { extend:'print',      text:'<i class="bi bi-printer me-1"></i>Imprimer',
-        className:'dt-button' },
-    ],
-    language: { url:'https://cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json' },
+$(function() {
+  $('#dataTableQR').DataTable({
+    data: ROWS,
+    deferRender: true,
     pageLength: 25,
-    order: [[20, 'desc']],
-    columnDefs: [
-      { orderable:false,  targets:[19, 21, 22, 23] },
-      { searchable:false, targets:[19, 22, 23] },
+    lengthMenu: [[10,25,50,100,-1],[10,25,50,100,'Tous']],
+    dom: '<"row mb-2"<"col-md-6"B><"col-md-6 text-end"f>>rt<"row mt-2"<"col-md-6"l><"col-md-6"p>>i',
+    buttons: [
+      {extend:'excelHtml5', text:'<i class="bi bi-file-earmark-excel"></i> Excel',
+       exportOptions:{columns:':visible:not(.no-export)'}},
+      {extend:'csvHtml5',   text:'<i class="bi bi-filetype-csv"></i> CSV',
+       exportOptions:{columns:':visible:not(.no-export)'}},
     ],
+    language: {url:'//cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json'},
+    order: [[0,'desc']],
+    columns: [
+      {data:'date_remontee_marchand', render:(d)=>dateFr(d)},
+      {data:'num_marchand_pull'},
+      {data:'nom_structure_marchand'},
+      {data:'type_structure_marchand'},
+      {data:'profil_marchand'},
+      {data:'region'},
+      {data:'departement'},
+      {data:'adresse'},
+      {data:'ninea'},
+      {data:'rccm'},
+      {data:'numero_gerant'},
+      {data:null, render:(d,t,r)=>statutSelect(r), orderable:false},
+    ],
+  });
+
+  $('#dataTableQR tbody').on('change', '.statut-select', function() {
+    const $sel = $(this);
+    const num  = $sel.data('num');
+    const val  = $sel.val();
+    postJSON(`/qr-creation/statut/${encodeURIComponent(num)}/`, {statut_qr: val})
+      .then(({ok}) => {
+        $sel.parent().addClass(ok?'dt-save-ok':'dt-save-ko');
+        setTimeout(()=>$sel.parent().removeClass('dt-save-ok dt-save-ko'), 900);
+      });
+  });
+
+  // ── Sous-onglet B : Impressions
+  const dtImp = $('#dataTableImp').DataTable({
+    data: IMPRESSIONS,
+    pageLength: 25,
+    lengthMenu: [[10,25,50,-1],[10,25,50,'Tous']],
+    dom: '<"row mb-2"<"col-md-6"B><"col-md-6 text-end"f>>rt<"row mt-2"<"col-md-6"l><"col-md-6"p>>i',
+    buttons: [
+      {extend:'excelHtml5', text:'<i class="bi bi-file-earmark-excel"></i> Excel',
+       exportOptions:{columns:':visible:not(.no-export)'}},
+      {extend:'csvHtml5',   text:'<i class="bi bi-filetype-csv"></i> CSV',
+       exportOptions:{columns:':visible:not(.no-export)'}},
+    ],
+    language: {url:'//cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json'},
+    order: [[0,'desc']],
+    columns: [
+      {data:'date', render:(d)=>dateFr(d)},
+      {data:'nombre'},
+      {data:null, orderable:false, className:'no-export',
+       render:(d,t,r)=>`<button class="btn btn-sm btn-outline-danger btn-imp-del" data-id="${r.id}"><i class="bi bi-trash"></i></button>`},
+    ],
+  });
+
+  // Ajout impression
+  $('#formImpression').on('submit', function(e) {
+    e.preventDefault();
+    const d = $('#impDate').val();
+    const n = parseInt($('#impNombre').val() || 0, 10);
+    if (!d || isNaN(n) || n < 0) return;
+    postJSON('/qr-creation/impression/', {date: d, nombre: n})
+      .then(({ok,data}) => {
+        if (!ok) { alert(data.error || 'Erreur'); return; }
+        dtImp.row.add({id:data.id, date:data.date, nombre:data.nombre}).draw();
+        $('#kpiTotalImprimes').text(parseInt($('#kpiTotalImprimes').text() || 0) + n);
+        $('#impDate').val(''); $('#impNombre').val('');
+      });
+  });
+
+  // Suppression impression
+  $('#dataTableImp tbody').on('click', '.btn-imp-del', function() {
+    if (!confirm('Supprimer cette ligne ?')) return;
+    const $btn = $(this);
+    const id   = $btn.data('id');
+    const $tr  = $btn.closest('tr');
+    const row  = dtImp.row($tr).data();
+    postJSON(`/qr-creation/impression/${id}/delete/`, {})
+      .then(({ok}) => {
+        if (!ok) return;
+        dtImp.row($tr).remove().draw();
+        $('#kpiTotalImprimes').text(parseInt($('#kpiTotalImprimes').text() || 0) - (row.nombre || 0));
+      });
   });
 });
 
-/* ── Filtres rapides ────────────────────────────────────────── */
-function filtrer(val) {
-  dtQR.column(COL_TRAITEMENT).search(val === 'all' ? '' : val).draw();
+// ── Graphiques
+function pie(id, labels, values) {
+  new Chart(document.getElementById(id), {
+    type: 'doughnut',
+    data: {labels, datasets:[{data:values, backgroundColor:PALETTE}]},
+    options: {responsive:true, plugins:{legend:{position:'bottom', labels:{font:{size:10}}}}}
+  });
 }
-
-/* ── AJAX ───────────────────────────────────────────────────── */
-function showInd(id, state, delay=1600) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  const labels = { saving:'⏳ Enregistrement…', saved:'✔ Sauvegardé', error:'✖ Erreur' };
-  el.className = `save-ind ${state}`;
-  el.textContent = labels[state] || '';
-  if (state !== 'saving')
-    setTimeout(() => { el.className = 'save-ind'; el.textContent = ''; }, delay);
-}
-
-function patchQR(num, payload, indId) {
-  showInd(indId, 'saving');
-  fetch(`/qr-creation/update/${encodeURIComponent(num)}/`, {
-    method: 'POST',
-    headers: { 'Content-Type':'application/json', 'X-CSRFToken': getCsrf() },
-    body: JSON.stringify(payload),
-  })
-  .then(r => r.json())
-  .then(d => showInd(indId, d.success ? 'saved' : 'error'))
-  .catch(() => showInd(indId, 'error'));
-}
-
-function onTraitement(sel) {
-  const num = sel.dataset.num;
-  const val = sel.value;
-  sel.className = `select-traitement ${val}`;
-  const wrap = document.getElementById(`rw-${num}`);
-  if (wrap) wrap.classList.toggle('visible', val === 'rejete');
-  patchQR(num, { traitement: val }, `ind-t-${num}`);
-}
-
-function onRaison(ta) {
-  patchQR(ta.dataset.num, { raison_rejet: ta.value }, `ind-r-${ta.dataset.num}`);
-}
-
-function onQr(sel) {
-  sel.className = `select-qr ${sel.value}`;
-  patchQR(sel.dataset.num, { qr_genere: sel.value === 'oui' }, `ind-q-${sel.dataset.num}`);
-}
-
-function getCsrf() {
-  for (const part of document.cookie.split(';')) {
-    const [k,v] = part.trim().split('=');
-    if (k === 'csrftoken') return decodeURIComponent(v);
-  }
-  return '';
-}
+pie('chartGenProfil', {{ gen_profil_labels_j|safe }}, {{ gen_profil_values_j|safe }});
+pie('chartGenType',   {{ gen_type_labels_j|safe }},   {{ gen_type_values_j|safe }});
+pie('chartGenRegion', {{ gen_region_labels_j|safe }}, {{ gen_region_values_j|safe }});
 </script>
 {% endblock %}

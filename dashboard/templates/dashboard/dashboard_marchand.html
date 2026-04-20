@@ -2,335 +2,390 @@
 {% load static %}
 
 {% block title %}Dashboard Marchands — Mixx{% endblock %}
-
 {% block page_title %}Dashboard Marchands{% endblock %}
 
-{% block topbar_actions %}
-<button class="btn-refresh" onclick="location.reload()">
-  <i class="bi bi-arrow-clockwise"></i> Actualiser
-</button>
-<a href="{% url 'export_marchand' %}" class="btn-export">
-  <i class="bi bi-file-earmark-excel"></i> Exporter XLSX
-</a>
+{% block extra_css %}
+<style>
+  .filter-bar {
+    background: #fff; border-radius: var(--card-radius);
+    padding: 14px 18px; box-shadow: 0 2px 16px rgba(27,20,100,.07);
+    margin-bottom: 20px;
+  }
+  .filter-bar select {
+    border: 1.5px solid #dde; border-radius: 8px;
+    padding: 7px 12px; font-size: .85rem;
+    font-family: 'Poppins', sans-serif; background: #fff;
+    min-width: 140px;
+  }
+  .filter-bar label {
+    font-size: .72rem; font-weight: 600;
+    color: #666; text-transform: uppercase;
+    letter-spacing: .03em; margin-bottom: 3px; display: block;
+  }
+  .thumb {
+    width: 42px; height: 42px; object-fit: cover;
+    border-radius: 6px; cursor: pointer;
+    border: 1px solid #dde;
+  }
+  .thumb:hover { border-color: var(--yas-yellow); }
+  .badge-trt-valide   { background:#d1fae5; color:#065f46; }
+  .badge-trt-rejete   { background:#fee2e2; color:#991b1b; }
+  .badge-trt-attente  { background:#fef3c7; color:#92400e; }
+  .trt-select {
+    border: 1px solid #dde; border-radius: 6px;
+    padding: 3px 8px; font-size: .8rem; font-family: 'Poppins',sans-serif;
+    width: 110px;
+  }
+  .raison-input {
+    border: 1px solid #dde; border-radius: 6px;
+    padding: 3px 8px; font-size: .8rem; font-family: 'Poppins',sans-serif;
+    width: 180px;
+  }
+  .dt-save-ok   { background: #d1fae5 !important; transition: background .6s; }
+  .dt-save-ko   { background: #fee2e2 !important; transition: background .6s; }
+</style>
 {% endblock %}
 
 {% block content %}
-<!-- ── En-tête de page ───────────────────────────────────────── -->
 <div class="page-header d-flex align-items-start justify-content-between flex-wrap gap-2">
   <div>
-    <h1><i class="bi bi-shop me-2" style="color:var(--yas-yellow);"></i>Enregistrement Marchands</h1>
-    <p>Formulaire 1 — Données collectées via KoBoToolbox &bull;
-      <strong style="color:var(--mixx-blue);">{{ nb_rows }}</strong> enregistrements</p>
+    <h1><i class="bi bi-shop me-2" style="color:var(--yas-yellow);"></i>Dashboard Marchands</h1>
+    <p>Formulaire 1 — Enregistrements collectés via KoboToolbox</p>
   </div>
   <a href="{% url 'carto_marchand' %}" class="btn-export" style="background:var(--mixx-purple);">
     <i class="bi bi-pin-map-fill"></i> Voir la carte
   </a>
 </div>
 
-<!-- ── KPI Cards ─────────────────────────────────────────────── -->
-<div id="section-kpis" class="row g-3 mb-4">
-  <!-- Total -->
-  <div class="col-6 col-md-4 col-lg-2">
+<!-- ── FILTRES ──────────────────────────────────────────── -->
+<form method="get" class="filter-bar d-flex flex-wrap gap-3 align-items-end">
+  <div>
+    <label>Équipe</label>
+    <select name="equipe" onchange="this.form.submit()">
+      <option value="">Tous</option>
+      {% for o in opts_equipe %}
+      <option value="{{ o }}" {% if filters.equipe == o %}selected{% endif %}>{{ o }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Profil</label>
+    <select name="profil" onchange="this.form.submit()">
+      <option value="">Tous</option>
+      {% for o in opts_profil %}
+      <option value="{{ o }}" {% if filters.profil == o %}selected{% endif %}>{{ o }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Type structure</label>
+    <select name="type" onchange="this.form.submit()">
+      <option value="">Tous</option>
+      {% for o in opts_type %}
+      <option value="{{ o }}" {% if filters.type == o %}selected{% endif %}>{{ o }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Région</label>
+    <select name="region" onchange="this.form.submit()">
+      <option value="">Toutes</option>
+      {% for o in opts_region %}
+      <option value="{{ o }}" {% if filters.region == o %}selected{% endif %}>{{ o }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <a href="{% url 'dashboard_marchand' %}" class="btn btn-sm btn-outline-secondary" style="border-radius:8px;">
+    <i class="bi bi-x-circle"></i> Réinitialiser
+  </a>
+</form>
+
+<!-- ── KPI Cards ────────────────────────────────────────── -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-4 col-lg">
     <div class="kpi-card">
-      <div class="kpi-icon blue"><i class="bi bi-shop"></i></div>
+      <div class="kpi-icon blue"><i class="bi bi-calendar-range"></i></div>
+      <div class="kpi-value">{{ kpis.duree_jours }}</div>
+      <div class="kpi-label">Jours de collecte</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg">
+    <div class="kpi-card yellow">
+      <div class="kpi-icon yellow"><i class="bi bi-shop"></i></div>
       <div class="kpi-value">{{ kpis.total }}</div>
       <div class="kpi-label">Total marchands</div>
     </div>
   </div>
-  <!-- Avec GPS -->
-  <div class="col-6 col-md-4 col-lg-2">
-    <div class="kpi-card green">
-      <div class="kpi-icon green"><i class="bi bi-geo-alt-fill"></i></div>
-      <div class="kpi-value">{{ kpis.avec_gps }}</div>
-      <div class="kpi-label">Avec GPS</div>
-      <span class="kpi-badge up">{{ kpis.taux_gps }}%</span>
-    </div>
-  </div>
-  <!-- Sans GPS -->
-  <div class="col-6 col-md-4 col-lg-2">
-    <div class="kpi-card orange">
-      <div class="kpi-icon orange"><i class="bi bi-geo-alt"></i></div>
-      <div class="kpi-value">{{ kpis.sans_gps }}</div>
-      <div class="kpi-label">Sans GPS</div>
-    </div>
-  </div>
-  <!-- Régions -->
-  <div class="col-6 col-md-4 col-lg-2">
-    <div class="kpi-card yellow">
-      <div class="kpi-icon yellow"><i class="bi bi-map"></i></div>
-      <div class="kpi-value">{{ kpis.nb_regions }}</div>
-      <div class="kpi-label">Régions couvertes</div>
-    </div>
-  </div>
-  <!-- Équipes -->
-  <div class="col-6 col-md-4 col-lg-2">
-    <div class="kpi-card purple">
-      <div class="kpi-icon purple"><i class="bi bi-people-fill"></i></div>
-      <div class="kpi-value">{{ kpis.nb_equipes }}</div>
-      <div class="kpi-label">Équipes</div>
-    </div>
-  </div>
-  <!-- Types de structures -->
-  <div class="col-6 col-md-4 col-lg-2">
+  <div class="col-6 col-md-4 col-lg">
     <div class="kpi-card teal">
-      <div class="kpi-icon teal"><i class="bi bi-grid-3x3-gap-fill"></i></div>
-      <div class="kpi-value">{{ kpis.types|length }}</div>
-      <div class="kpi-label">Types de structure</div>
+      <div class="kpi-icon teal"><i class="bi bi-clock-history"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j0 }}</div>
+      <div class="kpi-label">Aujourd'hui</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg">
+    <div class="kpi-card purple">
+      <div class="kpi-icon purple"><i class="bi bi-calendar-minus"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j1 }}</div>
+      <div class="kpi-label">Hier</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg">
+    <div class="kpi-card orange">
+      <div class="kpi-icon orange"><i class="bi bi-calendar-week"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j7 }}</div>
+      <div class="kpi-label">7 derniers jours</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg">
+    <div class="kpi-card green">
+      <div class="kpi-icon green"><i class="bi bi-check-circle-fill"></i></div>
+      <div class="kpi-value">{{ kpis.valides }}</div>
+      <div class="kpi-label">Validés</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg">
+    <div class="kpi-card red">
+      <div class="kpi-icon red"><i class="bi bi-x-circle-fill"></i></div>
+      <div class="kpi-value">{{ kpis.rejetes }}</div>
+      <div class="kpi-label">Rejetés</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-4 col-lg">
+    <div class="kpi-card">
+      <div class="kpi-icon blue"><i class="bi bi-hourglass-split"></i></div>
+      <div class="kpi-value">{{ kpis.non_traites }}</div>
+      <div class="kpi-label">En attente</div>
     </div>
   </div>
 </div>
 
-<!-- ── Graphiques ─────────────────────────────────────────────── -->
-<div id="section-charts" class="row g-3 mb-4">
-
-  <!-- Marchands par région (bar) -->
-  <div class="col-12 col-lg-6">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-bar-chart-fill me-1"></i>Marchands par région</div>
-      <canvas id="chartRegion" height="230"></canvas>
+<!-- ── GRAPHIQUES ───────────────────────────────────────── -->
+<div class="row g-3 mb-4">
+  <div class="col-lg-6 col-xl-3">
+    <div class="chart-card"><div class="chart-title">Répartition par profil</div>
+      <canvas id="chartProfil" height="220"></canvas>
     </div>
   </div>
-
-  <!-- Évolution mensuelle (line) -->
-  <div class="col-12 col-lg-6">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-graph-up me-1"></i>Évolution mensuelle des remontées</div>
-      <canvas id="chartMois" height="230"></canvas>
+  <div class="col-lg-6 col-xl-3">
+    <div class="chart-card"><div class="chart-title">Par type de structure</div>
+      <canvas id="chartType" height="220"></canvas>
     </div>
   </div>
-
-  <!-- Type de structure (doughnut) -->
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-pie-chart-fill me-1"></i>Type de structure</div>
-      <canvas id="chartType" height="240"></canvas>
+  <div class="col-lg-6 col-xl-3">
+    <div class="chart-card"><div class="chart-title">Par équipe</div>
+      <canvas id="chartEquipe" height="220"></canvas>
     </div>
   </div>
-
-  <!-- Profil marchand (bar horizontal) -->
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-bar-chart-steps me-1"></i>Profil marchand</div>
-      <canvas id="chartProfil" height="240"></canvas>
-    </div>
-  </div>
-
-  <!-- Répartition par équipe (doughnut) -->
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-diagram-3-fill me-1"></i>Répartition par équipe</div>
-      <canvas id="chartEquipe" height="240"></canvas>
+  <div class="col-lg-6 col-xl-3">
+    <div class="chart-card"><div class="chart-title">Par région</div>
+      <canvas id="chartRegion" height="220"></canvas>
     </div>
   </div>
 </div>
 
-<!-- ── Tableau de données ─────────────────────────────────────── -->
-<div id="section-table" class="table-card">
+<div class="row g-3 mb-4">
+  <div class="col-12">
+    <div class="chart-card">
+      <div class="chart-title">Validés / Rejetés par profil</div>
+      <canvas id="chartStack" height="80"></canvas>
+    </div>
+  </div>
+</div>
+
+<!-- ── TABLE ────────────────────────────────────────────── -->
+<div class="table-card">
   <div class="table-header">
-    <div class="table-title"><i class="bi bi-table me-1"></i>Données Marchands</div>
+    <div class="table-title">Liste complète des marchands</div>
   </div>
   <div class="table-responsive">
-    <table id="dataTableMarchand" class="table table-hover table-bordered align-middle w-100" style="font-size:.82rem;">
+    <table id="dataTableMarchand" class="table table-hover" style="width:100%">
       <thead>
         <tr>
-          <th>N° Marchand</th>
+          <th>Date</th>
+          <th>Numéro marchand</th>
           <th>Équipe</th>
-          <th>N° Opener</th>
+          <th>N° Agent</th>
+          <th>Agent</th>
           <th>Nom structure</th>
-          <th>Type structure</th>
+          <th>Type</th>
           <th>Profil</th>
+          <th>Contrat</th>
+          <th>Recto CNI</th>
+          <th>Verso CNI</th>
+          <th>NINEA</th>
+          <th>RCCM</th>
+          <th>Justif. adresse</th>
+          <th>Contact gérant</th>
+          <th>Email gérant</th>
           <th>Région</th>
           <th>Département</th>
           <th>Adresse</th>
-          <th>Latitude</th>
-          <th>Longitude</th>
+          <th>Photo établ.</th>
+          <th>Nom/Prénom CNI</th>
           <th>CNI/Passeport</th>
-          <th>Date remontée</th>
+          <th>Pièces</th>
+          <th>NINEA #</th>
+          <th>RCCM #</th>
+          <th>Traitement</th>
+          <th>Raison rejet</th>
         </tr>
       </thead>
-      <tbody id="tableBody">
-        <!-- Chargé via AJAX -->
-      </tbody>
     </table>
   </div>
 </div>
 {% endblock %}
 
 {% block extra_js %}
-<!-- Chart.js -->
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
-/* ── Données depuis Django ─────────────────────────────────── */
-const regionLabels = {{ region_labels_j|safe }};
-const regionValues = {{ region_values_j|safe }};
-const typeLabels   = {{ type_labels_j|safe }};
-const typeValues   = {{ type_values_j|safe }};
-const profilLabels = {{ profil_labels_j|safe }};
-const profilValues = {{ profil_values_j|safe }};
-const moisLabels   = {{ mois_labels_j|safe }};
-const moisValues   = {{ mois_values_j|safe }};
-const equipeLabels = {{ equipe_labels_j|safe }};
-const equipeValues = {{ equipe_values_j|safe }};
+const ROWS   = {{ rows_json|safe }};
+const BLUE   = '#1B1464';
+const YELL   = '#FFC000';
+const CSRF   = '{{ csrf_token }}';
 
-/* ── Palette ──────────────────────────────────────────────── */
-const BLUE    = '#1B1464';
-const BLUE2   = '#2D2391';
-const YELLOW  = '#FFC000';
-const PURPLE  = '#3D2B8E';
-const PALETTE = ['#1B1464','#FFC000','#3D2B8E','#00cfe8','#28c76f','#ff9f43','#ea5455','#7367f0','#2D2391','#FFD440'];
+// ── CSRF helper
+function postJSON(url, payload) {
+  return fetch(url, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {'Content-Type': 'application/json', 'X-CSRFToken': CSRF},
+    body: JSON.stringify(payload),
+  }).then(r => r.json().then(d => ({ok: r.ok, data: d})));
+}
 
-const defaults = { font: { family: 'Poppins', size: 12 } };
-Chart.defaults.font.family = 'Poppins';
+// ── Images
+function imgCell(url) {
+  if (!url) return '<span class="text-muted">—</span>';
+  const proxy = '/api/kobo-image/?url=' + encodeURIComponent(url);
+  return `<a href="${proxy}" target="_blank"><img src="${proxy}" class="thumb" loading="lazy"/></a>`;
+}
 
-/* ── Graphique 1 : Marchands par région ─────────────────── */
-new Chart(document.getElementById('chartRegion'), {
-  type: 'bar',
-  data: {
-    labels: regionLabels,
-    datasets: [{
-      label: 'Marchands',
-      data: regionValues,
-      backgroundColor: BLUE,
-      borderRadius: 6,
-      hoverBackgroundColor: YELLOW,
-    }]
-  },
-  options: {
-    responsive: true, maintainAspectRatio: true,
-    plugins: { legend: { display: false } },
-    scales: {
-      x: { ticks: { font: { size: 11 } } },
-      y: { beginAtZero: true, ticks: { stepSize: 1 } }
-    }
-  }
-});
+function dateFr(iso) {
+  if (!iso || iso.length < 10) return '';
+  const [y,m,d] = iso.substring(0,10).split('-');
+  return `${d}/${m}/${y}`;
+}
 
-/* ── Graphique 2 : Évolution mensuelle ──────────────────── */
-new Chart(document.getElementById('chartMois'), {
-  type: 'line',
-  data: {
-    labels: moisLabels,
-    datasets: [{
-      label: 'Remontées',
-      data: moisValues,
-      borderColor: YELLOW,
-      backgroundColor: 'rgba(255,192,0,.12)',
-      borderWidth: 2.5,
-      pointBackgroundColor: BLUE,
-      pointRadius: 4,
-      fill: true,
-      tension: 0.35,
-    }]
-  },
-  options: {
-    responsive: true, maintainAspectRatio: true,
-    plugins: { legend: { display: false } },
-    scales: {
-      y: { beginAtZero: true, ticks: { stepSize: 1 } }
-    }
-  }
-});
+function trtSelect(row) {
+  const v = row.traitement || 'en_attente';
+  return `<select class="trt-select" data-num="${row.num_marchand_pull}">
+    <option value="en_attente" ${v==='en_attente'?'selected':''}>En attente</option>
+    <option value="valide"     ${v==='valide'?'selected':''}>Validé</option>
+    <option value="rejete"     ${v==='rejete'?'selected':''}>Rejeté</option>
+  </select>`;
+}
+function raisonInput(row) {
+  const disabled = row.traitement === 'rejete' ? '' : 'disabled';
+  const v = (row.raison_rejet || '').replace(/"/g, '&quot;');
+  return `<input type="text" class="raison-input" data-num="${row.num_marchand_pull}" value="${v}" ${disabled}/>`;
+}
 
-/* ── Graphique 3 : Type de structure (doughnut) ─────────── */
-new Chart(document.getElementById('chartType'), {
-  type: 'doughnut',
-  data: {
-    labels: typeLabels,
-    datasets: [{ data: typeValues, backgroundColor: PALETTE, borderWidth: 2 }]
-  },
-  options: {
-    responsive: true, maintainAspectRatio: true,
-    cutout: '62%',
-    plugins: {
-      legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } }
-    }
-  }
-});
-
-/* ── Graphique 4 : Profil marchand (bar horizontal) ─────── */
-new Chart(document.getElementById('chartProfil'), {
-  type: 'bar',
-  data: {
-    labels: profilLabels,
-    datasets: [{
-      label: 'Marchands',
-      data: profilValues,
-      backgroundColor: PURPLE,
-      borderRadius: 5,
-      hoverBackgroundColor: YELLOW,
-    }]
-  },
-  options: {
-    indexAxis: 'y',
-    responsive: true, maintainAspectRatio: true,
-    plugins: { legend: { display: false } },
-    scales: { x: { beginAtZero: true } }
-  }
-});
-
-/* ── Graphique 5 : Équipes (doughnut) ───────────────────── */
-new Chart(document.getElementById('chartEquipe'), {
-  type: 'doughnut',
-  data: {
-    labels: equipeLabels,
-    datasets: [{ data: equipeValues, backgroundColor: PALETTE.slice(2), borderWidth: 2 }]
-  },
-  options: {
-    responsive: true, maintainAspectRatio: true,
-    cutout: '60%',
-    plugins: {
-      legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } }
-    }
-  }
-});
-
-/* ── DataTable — données injectées directement (pas d'appel AJAX) ── */
-const marchandRows = {{ rows_json|safe }};
-$(document).ready(function () {
+// ── DataTable
+$(function() {
   const table = $('#dataTableMarchand').DataTable({
-    data: marchandRows,
-    columns: [
-      { data: 'num_marchand_pull', defaultContent: '—' },
-      { data: 'equipe',            defaultContent: '—' },
-      { data: 'num_opener',        defaultContent: '—' },
-      { data: 'nom_structure_marchand', defaultContent: '—' },
-      { data: 'type_structure_marchand', defaultContent: '—' },
-      { data: 'profil_marchand',   defaultContent: '—' },
-      { data: 'region',            defaultContent: '—' },
-      { data: 'departement',       defaultContent: '—' },
-      { data: 'adresse',           defaultContent: '—' },
-      { data: 'latitude',          defaultContent: '—' },
-      { data: 'longitude',         defaultContent: '—' },
-      { data: 'cni_passeport',     defaultContent: '—' },
-      { data: 'date_remontee_marchand', defaultContent: '—' },
-    ],
-    dom: '<"d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2"Bf>rtip',
-    buttons: [
-      {
-        extend: 'excelHtml5',
-        text: '<i class="bi bi-file-earmark-excel me-1"></i> Excel',
-        className: 'dt-button',
-        title: 'Marchands Mixx',
-        filename: 'marchands_mixx',
-      },
-      {
-        extend: 'csvHtml5',
-        text: '<i class="bi bi-filetype-csv me-1"></i> CSV',
-        className: 'dt-button',
-        filename: 'marchands_mixx',
-      },
-      {
-        extend: 'print',
-        text: '<i class="bi bi-printer me-1"></i> Imprimer',
-        className: 'dt-button',
-      },
-    ],
-    language: {
-      url: 'https://cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json',
-    },
+    data: ROWS,
+    deferRender: true,
     pageLength: 25,
-    order: [[12, 'desc']],
+    lengthMenu: [[10,25,50,100,-1],[10,25,50,100,'Tous']],
+    dom: '<"row mb-2"<"col-md-6"B><"col-md-6 text-end"f>>rt<"row mt-2"<"col-md-6"l><"col-md-6"p>>i',
+    buttons: [
+      {extend: 'excelHtml5', text: '<i class="bi bi-file-earmark-excel"></i> Excel',
+       exportOptions: {columns: ':visible:not(.no-export)'}},
+      {extend: 'csvHtml5',   text: '<i class="bi bi-filetype-csv"></i> CSV',
+       exportOptions: {columns: ':visible:not(.no-export)'}},
+    ],
+    language: {url:'//cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json'},
+    order: [[0,'desc']],
+    columns: [
+      {data:'date_remontee_marchand', render:(d)=>dateFr(d)},
+      {data:'num_marchand_pull'},
+      {data:'equipe'},
+      {data:'num_agent'},
+      {data:'agent_nom_prenom'},
+      {data:'nom_structure_marchand'},
+      {data:'type_structure_marchand'},
+      {data:'profil_marchand'},
+      {data:'contrat_url',             render:(u)=>imgCell(u), className:'no-export'},
+      {data:'recto_cni_url',           render:(u)=>imgCell(u), className:'no-export'},
+      {data:'verso_cni_url',           render:(u)=>imgCell(u), className:'no-export'},
+      {data:'ninea_url',               render:(u)=>imgCell(u), className:'no-export'},
+      {data:'rccm_url',                render:(u)=>imgCell(u), className:'no-export'},
+      {data:'justif_adresse_url',      render:(u)=>imgCell(u), className:'no-export'},
+      {data:'numero_gerant'},
+      {data:'email_gerant'},
+      {data:'region'},
+      {data:'departement'},
+      {data:'adresse'},
+      {data:'photo_etablissement_url', render:(u)=>imgCell(u), className:'no-export'},
+      {data:'nom_prenom_cni'},
+      {data:'cni_passeport'},
+      {data:'pieces_dispos'},
+      {data:'ninea'},
+      {data:'rccm'},
+      {data:null, render:(d,t,r)=>trtSelect(r), orderable:false},
+      {data:null, render:(d,t,r)=>raisonInput(r), orderable:false},
+    ],
   });
+
+  // Enregistrement AJAX traitement
+  $('#dataTableMarchand tbody').on('change', '.trt-select', function() {
+    const $sel = $(this);
+    const num  = $sel.data('num');
+    const val  = $sel.val();
+    const $row = $sel.closest('tr');
+    postJSON(`/marchands/traitement/${encodeURIComponent(num)}/`, {traitement: val})
+      .then(({ok,data}) => {
+        $sel.parent().addClass(ok ? 'dt-save-ok':'dt-save-ko');
+        setTimeout(()=>$sel.parent().removeClass('dt-save-ok dt-save-ko'), 900);
+        // Activer/désactiver le champ raison
+        const $raison = $row.find('.raison-input');
+        if (val === 'rejete') $raison.prop('disabled', false);
+        else { $raison.val('').prop('disabled', true); }
+      });
+  });
+
+  $('#dataTableMarchand tbody').on('change', '.raison-input', function() {
+    const $inp = $(this);
+    const num  = $inp.data('num');
+    const val  = $inp.val();
+    postJSON(`/marchands/traitement/${encodeURIComponent(num)}/`, {raison_rejet: val})
+      .then(({ok}) => {
+        $inp.parent().addClass(ok ? 'dt-save-ok':'dt-save-ko');
+        setTimeout(()=>$inp.parent().removeClass('dt-save-ok dt-save-ko'), 900);
+      });
+  });
+});
+
+// ── Graphiques
+const PALETTE = ['#1B1464','#FFC000','#3D2B8E','#2D2391','#00cfe8','#28c76f','#ff9f43','#ea5455','#9c27b0','#795548'];
+
+function pie(id, labels, values) {
+  new Chart(document.getElementById(id), {
+    type: 'doughnut',
+    data: {labels, datasets:[{data:values, backgroundColor:PALETTE}]},
+    options: {responsive:true, plugins:{legend:{position:'bottom', labels:{font:{size:10}}}}}
+  });
+}
+pie('chartProfil', {{ profils_labels_j|safe }}, {{ profils_values_j|safe }});
+pie('chartType',   {{ types_labels_j|safe }},   {{ types_values_j|safe }});
+pie('chartEquipe', {{ equipes_labels_j|safe }}, {{ equipes_values_j|safe }});
+pie('chartRegion', {{ regions_labels_j|safe }}, {{ regions_values_j|safe }});
+
+new Chart(document.getElementById('chartStack'), {
+  type: 'bar',
+  data: {
+    labels: {{ profil_set_j|safe }},
+    datasets: [
+      {label:'Validés', data:{{ profil_valides_j|safe }}, backgroundColor:'#28c76f'},
+      {label:'Rejetés', data:{{ profil_rejetes_j|safe }}, backgroundColor:'#ea5455'},
+    ]
+  },
+  options: {
+    responsive: true,
+    plugins: {legend:{position:'top'}},
+    scales: {x:{stacked:true}, y:{stacked:true, beginAtZero:true}}
+  }
 });
 </script>
 {% endblock %}

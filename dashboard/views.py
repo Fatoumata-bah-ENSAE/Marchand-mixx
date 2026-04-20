@@ -1,75 +1,48 @@
-import io
 import json
-import zipfile
-
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+from collections import Counter
+from datetime import date, timedelta
 
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.models import User
-from django.http import HttpResponse, JsonResponse, StreamingHttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .forms import UserCreateForm, UserEditForm
+from .models import TraitementQR, ImpressionQR
 from .kobo_marchand_service import (
     fetch_submissions as fetch_marchands,
     normalize as normalize_marchands,
-    compute_kpis as kpis_marchands,
     get_cache_timestamp as marchand_cache_ts,
     is_cache_ready as marchand_cache_ready,
     start_background_fetch as marchand_bg_fetch,
+    get_last_error as marchand_last_error,
+    is_fetch_running as marchand_fetch_running,
+    deduplicate_first,
     LABELS as LABELS_MARCHAND,
 )
 from .kobo_opener_service import (
     fetch_submissions as fetch_openers,
     normalize as normalize_openers,
-    compute_kpis as kpis_openers,
     get_cache_timestamp as opener_cache_ts,
     is_cache_ready as opener_cache_ready,
     start_background_fetch as opener_bg_fetch,
+    get_last_error as opener_last_error,
+    is_fetch_running as opener_fetch_running,
+    deduplicate_last,
     LABELS as LABELS_OPENER,
 )
-# Colonnes export Excel Opener (correspond aux clés de normalize_openers)
-OPENER_EXPORT_COLS = [
-    'num_marchand_pull', 'nom_structure_marchand', 'type_structure_marchand',
-    'profil_marchand', 'region', 'departement', 'adresse', 'cni_passeport',
-    'latitude_marchand', 'longitude_marchand', 'latitude_opener', 'longitude_opener',
-    'distance_m', 'duree_visite_min', 'date_suivi',
-]
 
-BLUE = '1B1464'
-YELL = 'FFC000'
+# ══════════════════════════════════════════════════════════════
+#  Helpers
+# ══════════════════════════════════════════════════════════════
 
-
-# ── Utilitaires données ────────────────────────────────────────
-
-def _deduplicate_by_marchand(rows: list) -> list:
-    """
-    Garde la première soumission par numéro marchand.
-    KoboToolbox renvoie les résultats dans l'ordre chronologique
-    (plus ancienne en premier), donc « première » = soumission originale.
-    Les lignes sans numéro marchand sont conservées telles quelles.
-    """
-    seen: set = set()
-    result: list = []
-    for row in rows:
-        num = (row.get('num_marchand_pull') or '').strip()
-        if num:
-            if num in seen:
-                continue
-            seen.add(num)
-        result.append(row)
-    return result
-
-
-# ── Décorateurs ────────────────────────────────────────────────
 def admin_required(view_func):
     decorated = user_passes_test(
         lambda u: u.is_active and u.is_staff,
-        login_url='login'
+        login_url='login',
     )(view_func)
     return login_required(decorated)
 
@@ -79,84 +52,228 @@ def custom_logout(request):
     return redirect('login')
 
 
+def _apply_filters(rows, request, fields):
+    """
+    Applique les filtres GET aux lignes. `fields` est un dict :
+        { 'nom_get': 'clé_dans_row' }
+    Une valeur vide ou 'tous' ne filtre pas.
+    """
+    filtered = rows
+    applied = {}
+    for get_name, row_key in fields.items():
+        val = (request.GET.get(get_name) or '').strip()
+        if val and val.lower() != 'tous':
+            applied[get_name] = val
+            filtered = [r for r in filtered if (r.get(row_key) or '') == val]
+    return filtered, applied
+
+
+def _distinct_sorted(rows, key):
+    vals = {(r.get(key) or '').strip() for r in rows}
+    vals.discard('')
+    return sorted(vals)
+
+
+def _merge_traitements(rows):
+    """Ajoute traitement / raison_rejet / statut_qr à chaque row."""
+    traitements = {
+        t.num_marchand: t
+        for t in TraitementQR.objects.all()
+    }
+    for row in rows:
+        num = row.get('num_marchand_pull', '')
+        t = traitements.get(num)
+        if t:
+            row['traitement']   = t.traitement
+            row['raison_rejet'] = t.raison_rejet
+            row['statut_qr']    = t.statut_qr
+        else:
+            row['traitement']   = 'en_attente'
+            row['raison_rejet'] = ''
+            row['statut_qr']    = ''
+    return rows
+
+
+def _counts_by(rows, key):
+    c = Counter()
+    for r in rows:
+        v = (r.get(key) or '').strip() or 'Non renseigné'
+        c[v] += 1
+    return dict(sorted(c.items(), key=lambda x: -x[1]))
+
+
+def _count_date(rows, key, target_iso):
+    return sum(1 for r in rows if (r.get(key) or '')[:10] == target_iso)
+
+
+def _parse_iso(d: str):
+    try:
+        return date.fromisoformat(d)
+    except Exception:
+        return None
+
+
 # ══════════════════════════════════════════════════════════════
-#  DASHBOARD MARCHANDS (Formulaire 1)
+#  ONGLET 1 — DASHBOARD MARCHANDS
 # ══════════════════════════════════════════════════════════════
 
 @login_required
 def dashboard_marchand(request):
-    # Cache vide → lancer le fetch en arrière-plan + afficher page d'attente
     if not marchand_cache_ready():
         marchand_bg_fetch()
         return render(request, 'dashboard/loading.html', {
-            'page_title':  'Marchands',
-            'poll_url':    '/api/cache-status/?type=marchand',
-            'redirect_url': request.path,
+            'page_title':   'Marchands',
+            'poll_url':     '/api/cache-status/?type=marchand',
+            'redirect_url':  request.path,
         })
 
-    submissions = fetch_marchands()
-    rows        = normalize_marchands(submissions)
-    kpis        = kpis_marchands(rows)
+    rows = normalize_marchands(fetch_marchands())
+    rows = deduplicate_first(rows)
+    rows = _merge_traitements(rows)
 
-    rows_dedup = _deduplicate_by_marchand(rows)
+    # Options de filtre (avant filtrage, pour voir toutes les valeurs)
+    opts_equipe  = _distinct_sorted(rows, 'equipe')
+    opts_profil  = _distinct_sorted(rows, 'profil_marchand')
+    opts_type    = _distinct_sorted(rows, 'type_structure_marchand')
+    opts_region  = _distinct_sorted(rows, 'region')
+
+    # Application des filtres
+    filtered, applied = _apply_filters(rows, request, {
+        'equipe': 'equipe',
+        'profil': 'profil_marchand',
+        'type':   'type_structure_marchand',
+        'region': 'region',
+    })
+
+    # ── KPIs ────────────────────────────────────────────────────
+    today = date.today()
+    j0 = today.isoformat()
+    j1 = (today - timedelta(days=1)).isoformat()
+    j7 = (today - timedelta(days=7)).isoformat()
+
+    # Durée collectée : min(date_remontee) → today
+    dates_iso = [r.get('date_remontee_marchand') or '' for r in filtered]
+    dates_iso = [d for d in dates_iso if d and len(d) == 10]
+    if dates_iso:
+        d_min = min(dates_iso)
+        try:
+            duree_jours = (today - date.fromisoformat(d_min)).days + 1
+        except ValueError:
+            duree_jours = 0
+    else:
+        duree_jours = 0
+
+    nb_total = len(filtered)
+    nb_j0 = _count_date(filtered, 'date_remontee_marchand', j0)
+    nb_j1 = _count_date(filtered, 'date_remontee_marchand', j1)
+    nb_j7 = _count_date(filtered, 'date_remontee_marchand', j7)
+    nb_valides = sum(1 for r in filtered if r['traitement'] == 'valide')
+    nb_rejetes = sum(1 for r in filtered if r['traitement'] == 'rejete')
+    nb_non_traites = nb_total - nb_valides - nb_rejetes
+
+    kpis = {
+        'duree_jours':    duree_jours,
+        'total':          nb_total,
+        'nb_j0':          nb_j0,
+        'nb_j1':          nb_j1,
+        'nb_j7':          nb_j7,
+        'valides':        nb_valides,
+        'rejetes':        nb_rejetes,
+        'non_traites':    nb_non_traites,
+    }
+
+    # ── Graphiques ──────────────────────────────────────────────
+    profils = _counts_by(filtered, 'profil_marchand')
+    types   = _counts_by(filtered, 'type_structure_marchand')
+    equipes = _counts_by(filtered, 'equipe')
+    regions = _counts_by(filtered, 'region')
+
+    # Validées / Rejetées par profil
+    profil_set = sorted(profils.keys())
+    profil_valides = [
+        sum(1 for r in filtered
+            if (r.get('profil_marchand') or 'Non renseigné') == p
+            and r['traitement'] == 'valide')
+        for p in profil_set
+    ]
+    profil_rejetes = [
+        sum(1 for r in filtered
+            if (r.get('profil_marchand') or 'Non renseigné') == p
+            and r['traitement'] == 'rejete')
+        for p in profil_set
+    ]
 
     context = {
-        'kpis':            kpis,
-        'nb_rows':         len(rows_dedup),
-        'cache_at':        marchand_cache_ts(),
-        'rows_json':       json.dumps(rows_dedup, ensure_ascii=False, default=str),
-        'region_labels_j': json.dumps(kpis['region_labels']),
-        'region_values_j': json.dumps(kpis['region_values']),
-        'type_labels_j':   json.dumps(list(kpis['types'].keys())),
-        'type_values_j':   json.dumps(list(kpis['types'].values())),
-        'profil_labels_j': json.dumps(list(kpis['profils'].keys())),
-        'profil_values_j': json.dumps(list(kpis['profils'].values())),
-        'mois_labels_j':   json.dumps(kpis['mois_labels']),
-        'mois_values_j':   json.dumps(kpis['mois_values']),
-        'equipe_labels_j': json.dumps(list(kpis['equipes'].keys())),
-        'equipe_values_j': json.dumps(list(kpis['equipes'].values())),
+        'kpis':        kpis,
+        'nb_rows':     nb_total,
+        'cache_at':    marchand_cache_ts(),
+        'rows_json':   json.dumps(filtered, ensure_ascii=False, default=str),
+        'filters': {
+            'equipe':  applied.get('equipe', ''),
+            'profil':  applied.get('profil', ''),
+            'type':    applied.get('type', ''),
+            'region':  applied.get('region', ''),
+        },
+        'opts_equipe': opts_equipe,
+        'opts_profil': opts_profil,
+        'opts_type':   opts_type,
+        'opts_region': opts_region,
+
+        'profils_labels_j': json.dumps(list(profils.keys())),
+        'profils_values_j': json.dumps(list(profils.values())),
+        'types_labels_j':   json.dumps(list(types.keys())),
+        'types_values_j':   json.dumps(list(types.values())),
+        'equipes_labels_j': json.dumps(list(equipes.keys())),
+        'equipes_values_j': json.dumps(list(equipes.values())),
+        'regions_labels_j': json.dumps(list(regions.keys())),
+        'regions_values_j': json.dumps(list(regions.values())),
+
+        'profil_set_j':    json.dumps(profil_set),
+        'profil_valides_j': json.dumps(profil_valides),
+        'profil_rejetes_j': json.dumps(profil_rejetes),
     }
     return render(request, 'dashboard/dashboard_marchand.html', context)
 
 
 @login_required
-def api_marchand_data(request):
-    """Endpoint JSON pour DataTable AJAX (formulaire Marchands)."""
-    if not marchand_cache_ready():
-        # Cache pas encore prêt — retourner vide sans déclencher un fetch
-        # (le fetch tourne déjà en arrière-plan via la page de chargement)
-        return JsonResponse({'data': [], 'total': 0, 'loading': True})
-    submissions = fetch_marchands()
-    rows        = normalize_marchands(submissions)
-    return JsonResponse({'data': rows, 'total': len(rows)})
+@require_POST
+def api_traitement_update(request, num_marchand):
+    """
+    AJAX — mise à jour de traitement / raison_rejet depuis la DataTable.
+    Body JSON : { traitement?, raison_rejet? }
+    """
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, ValueError):
+        return JsonResponse({'error': 'JSON invalide'}, status=400)
 
-
-@login_required
-def export_marchand_xlsx(request):
-    """Exporte les données Marchands en .xlsx."""
-    if not marchand_cache_ready():
-        return HttpResponse("Données en cours de chargement. Réessayez dans 1-2 minutes.",
-                            status=503, content_type='text/plain')
-    submissions = fetch_marchands()
-    rows        = normalize_marchands(submissions)
-    # Exclure les champs internes non destinés à l'export
-    EXCLUDE = {'_submission_time', '_id', 'images'}
-    COLS = [k for k in LABELS_MARCHAND.keys() if k not in EXCLUDE]
-    return _build_xlsx(
-        rows, COLS, LABELS_MARCHAND,
-        title='Demandes Création Marchand – Mixx by YAS',
-        filename='demandes_creation_marchand.xlsx',
-        sheet='Demandes QR',
+    obj, _ = TraitementQR.objects.get_or_create(
+        num_marchand=num_marchand,
+        defaults={'updated_by': request.user},
     )
+    if 'traitement' in data:
+        val = data['traitement']
+        if val in ('en_attente', 'valide', 'rejete'):
+            obj.traitement = val
+            if val != 'rejete':
+                obj.raison_rejet = ''
+    if 'raison_rejet' in data:
+        obj.raison_rejet = str(data['raison_rejet'])
+    obj.updated_by = request.user
+    obj.save()
+    return JsonResponse({
+        'success':      True,
+        'traitement':   obj.traitement,
+        'raison_rejet': obj.raison_rejet,
+    })
 
 
 # ══════════════════════════════════════════════════════════════
-#  DASHBOARD OPENER (Formulaire 2)
+#  ONGLET 2 — DASHBOARD OPENER (pose QR)
 # ══════════════════════════════════════════════════════════════
 
 @login_required
 def dashboard_opener(request):
-    # Cache vide → lancer le fetch en arrière-plan + afficher page d'attente
     if not opener_cache_ready():
         opener_bg_fetch()
         return render(request, 'dashboard/loading.html', {
@@ -165,64 +282,263 @@ def dashboard_opener(request):
             'redirect_url':  request.path,
         })
 
-    submissions = fetch_openers()
-    rows        = normalize_openers(submissions)
-    kpis        = kpis_openers(rows)
+    rows = normalize_openers(fetch_openers())
+    rows = deduplicate_last(rows)
 
-    rows_dedup = _deduplicate_by_marchand(rows)
+    opts_equipe = _distinct_sorted(rows, 'equipe')
+    opts_profil = _distinct_sorted(rows, 'profil_marchand')
+    opts_type   = _distinct_sorted(rows, 'type_structure_marchand')
+    opts_region = _distinct_sorted(rows, 'region')
+
+    filtered, applied = _apply_filters(rows, request, {
+        'equipe': 'equipe',
+        'profil': 'profil_marchand',
+        'type':   'type_structure_marchand',
+        'region': 'region',
+    })
+
+    today = date.today()
+    j0 = today.isoformat()
+    j1 = (today - timedelta(days=1)).isoformat()
+    j7 = (today - timedelta(days=7)).isoformat()
+
+    dates_iso = [r.get('date_depose') or '' for r in filtered]
+    dates_iso = [d for d in dates_iso if d and len(d) == 10]
+    if dates_iso:
+        d_min = min(dates_iso)
+        try:
+            duree_jours = (today - date.fromisoformat(d_min)).days + 1
+        except ValueError:
+            duree_jours = 0
+    else:
+        duree_jours = 0
+
+    kpis = {
+        'duree_jours': duree_jours,
+        'total':       len(filtered),
+        'nb_j0':       _count_date(filtered, 'date_depose', j0),
+        'nb_j1':       _count_date(filtered, 'date_depose', j1),
+        'nb_j7':       _count_date(filtered, 'date_depose', j7),
+    }
+
+    equipes = _counts_by(filtered, 'equipe')
+    profils = _counts_by(filtered, 'profil_marchand')
+    types   = _counts_by(filtered, 'type_structure_marchand')
+    regions = _counts_by(filtered, 'region')
 
     context = {
-        'kpis':              kpis,
-        'nb_rows':           len(rows_dedup),
-        'cache_at':          opener_cache_ts(),
-        'rows_json':         json.dumps(rows_dedup, ensure_ascii=False, default=str),
-        'region_labels_j':   json.dumps(kpis['region_labels']),
-        'region_values_j':   json.dumps(kpis['region_values']),
-        'type_labels_j':     json.dumps(list(kpis['types'].keys())),
-        'type_values_j':     json.dumps(list(kpis['types'].values())),
-        'profil_labels_j':   json.dumps(list(kpis['profils'].keys())),
-        'profil_values_j':   json.dumps(list(kpis['profils'].values())),
-        'mois_labels_j':     json.dumps(kpis['mois_labels']),
-        'mois_values_j':     json.dumps(kpis['mois_values']),
-        'marchand_labels_j': json.dumps([m[0] for m in kpis['top_marchands']]),
-        'marchand_values_j': json.dumps([m[1] for m in kpis['top_marchands']]),
+        'kpis':      kpis,
+        'nb_rows':   len(filtered),
+        'cache_at':  opener_cache_ts(),
+        'rows_json': json.dumps(filtered, ensure_ascii=False, default=str),
+        'filters': {
+            'equipe': applied.get('equipe', ''),
+            'profil': applied.get('profil', ''),
+            'type':   applied.get('type', ''),
+            'region': applied.get('region', ''),
+        },
+        'opts_equipe': opts_equipe,
+        'opts_profil': opts_profil,
+        'opts_type':   opts_type,
+        'opts_region': opts_region,
+
+        'equipes_labels_j': json.dumps(list(equipes.keys())),
+        'equipes_values_j': json.dumps(list(equipes.values())),
+        'profils_labels_j': json.dumps(list(profils.keys())),
+        'profils_values_j': json.dumps(list(profils.values())),
+        'types_labels_j':   json.dumps(list(types.keys())),
+        'types_values_j':   json.dumps(list(types.values())),
+        'regions_labels_j': json.dumps(list(regions.keys())),
+        'regions_values_j': json.dumps(list(regions.values())),
     }
     return render(request, 'dashboard/dashboard_opener.html', context)
 
 
+# ══════════════════════════════════════════════════════════════
+#  ONGLET 3 — CRÉATION QR (2 sous-onglets)
+# ══════════════════════════════════════════════════════════════
+
 @login_required
-def api_opener_data(request):
-    """Endpoint JSON pour DataTable AJAX (formulaire Opener)."""
-    if not opener_cache_ready():
-        return JsonResponse({'data': [], 'total': 0, 'loading': True})
-    submissions = fetch_openers()
-    rows        = normalize_openers(submissions)
-    return JsonResponse({'data': rows, 'total': len(rows)})
+def qr_creation(request):
+    if not marchand_cache_ready():
+        marchand_bg_fetch()
+        return render(request, 'dashboard/loading.html', {
+            'page_title':   'Création QR',
+            'poll_url':     '/api/cache-status/?type=marchand',
+            'redirect_url':  request.path,
+        })
+
+    rows = normalize_marchands(fetch_marchands())
+    rows = deduplicate_first(rows)
+    rows = _merge_traitements(rows)
+
+    # Sous-onglet A : marchands validés uniquement
+    valides = [r for r in rows if r['traitement'] == 'valide']
+
+    opts_profil = _distinct_sorted(valides, 'profil_marchand')
+    opts_type   = _distinct_sorted(valides, 'type_structure_marchand')
+    opts_region = _distinct_sorted(valides, 'region')
+
+    filtered, applied = _apply_filters(valides, request, {
+        'profil': 'profil_marchand',
+        'type':   'type_structure_marchand',
+        'region': 'region',
+    })
+
+    nb_valides = len(filtered)
+    nb_generes = sum(1 for r in filtered if r['statut_qr'] == 'généré')
+    nb_erreurs = sum(1 for r in filtered if r['statut_qr'] == 'Aucun QR associé')
+    ratio = round(nb_generes / nb_valides * 100, 1) if nb_valides else 0
+
+    kpis = {
+        'valides':     nb_valides,
+        'generes':     nb_generes,
+        'erreurs':     nb_erreurs,
+        'ratio':       ratio,
+    }
+
+    # Graphs : QR générés par… parmi les validées filtrées
+    gen = [r for r in filtered if r['statut_qr'] == 'généré']
+    gen_profil = _counts_by(gen, 'profil_marchand')
+    gen_type   = _counts_by(gen, 'type_structure_marchand')
+    gen_region = _counts_by(gen, 'region')
+
+    # Sous-onglet B : suivi impressions
+    impressions = list(ImpressionQR.objects.all().order_by('-date'))
+    total_imprimes = sum(i.nombre for i in impressions)
+
+    impressions_rows = [{
+        'id':      i.pk,
+        'date':    i.date.isoformat(),
+        'nombre':  i.nombre,
+    } for i in impressions]
+
+    context = {
+        'kpis':      kpis,
+        'cache_at':  marchand_cache_ts(),
+        'rows_json': json.dumps(filtered, ensure_ascii=False, default=str),
+
+        'filters': {
+            'profil': applied.get('profil', ''),
+            'type':   applied.get('type', ''),
+            'region': applied.get('region', ''),
+        },
+        'opts_profil': opts_profil,
+        'opts_type':   opts_type,
+        'opts_region': opts_region,
+
+        'gen_profil_labels_j': json.dumps(list(gen_profil.keys())),
+        'gen_profil_values_j': json.dumps(list(gen_profil.values())),
+        'gen_type_labels_j':   json.dumps(list(gen_type.keys())),
+        'gen_type_values_j':   json.dumps(list(gen_type.values())),
+        'gen_region_labels_j': json.dumps(list(gen_region.keys())),
+        'gen_region_values_j': json.dumps(list(gen_region.values())),
+
+        'total_imprimes':   total_imprimes,
+        'impressions_json': json.dumps(impressions_rows, ensure_ascii=False),
+    }
+    return render(request, 'dashboard/qr_creation.html', context)
 
 
 @login_required
-def export_opener_xlsx(request):
-    """Exporte les données Opener en .xlsx."""
-    if not opener_cache_ready():
-        return HttpResponse("Données en cours de chargement. Réessayez dans 1-2 minutes.",
-                            status=503, content_type='text/plain')
-    submissions = fetch_openers()
-    rows        = normalize_openers(submissions)
-    return _build_xlsx(
-        rows, OPENER_EXPORT_COLS, LABELS_OPENER,
-        title='Suivi Création Marchand – Mixx by YAS',
-        filename='suivi_opener_mixx.xlsx',
-        sheet='Suivi Opener',
+@require_POST
+def api_statut_qr_update(request, num_marchand):
+    """
+    AJAX — mise à jour de statut_qr depuis la DataTable.
+    Body JSON : { statut_qr }   valeurs : '', 'généré', 'Aucun QR associé'
+    """
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, ValueError):
+        return JsonResponse({'error': 'JSON invalide'}, status=400)
+
+    val = (data.get('statut_qr') or '').strip()
+    if val not in ('', 'généré', 'Aucun QR associé'):
+        return JsonResponse({'error': 'Valeur invalide'}, status=400)
+
+    obj, _ = TraitementQR.objects.get_or_create(
+        num_marchand=num_marchand,
+        defaults={'updated_by': request.user},
     )
+    obj.statut_qr = val
+    obj.updated_by = request.user
+    obj.save()
+    return JsonResponse({'success': True, 'statut_qr': obj.statut_qr})
+
+
+@login_required
+@require_POST
+def api_impression_create(request):
+    """AJAX — créer une entrée ImpressionQR."""
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, ValueError):
+        return JsonResponse({'error': 'JSON invalide'}, status=400)
+
+    d = _parse_iso(str(data.get('date') or ''))
+    if not d:
+        return JsonResponse({'error': 'Date invalide (YYYY-MM-DD)'}, status=400)
+    try:
+        nombre = int(data.get('nombre') or 0)
+    except (TypeError, ValueError):
+        return JsonResponse({'error': 'Nombre invalide'}, status=400)
+    if nombre < 0:
+        return JsonResponse({'error': 'Nombre négatif interdit'}, status=400)
+
+    obj = ImpressionQR.objects.create(date=d, nombre=nombre, created_by=request.user)
+    return JsonResponse({
+        'success': True,
+        'id':      obj.pk,
+        'date':    obj.date.isoformat(),
+        'nombre':  obj.nombre,
+    })
+
+
+@login_required
+@require_POST
+def api_impression_update(request, pk):
+    try:
+        data = json.loads(request.body)
+    except (json.JSONDecodeError, ValueError):
+        return JsonResponse({'error': 'JSON invalide'}, status=400)
+
+    obj = get_object_or_404(ImpressionQR, pk=pk)
+    if 'date' in data:
+        d = _parse_iso(str(data['date']))
+        if not d:
+            return JsonResponse({'error': 'Date invalide'}, status=400)
+        obj.date = d
+    if 'nombre' in data:
+        try:
+            n = int(data['nombre'])
+        except (TypeError, ValueError):
+            return JsonResponse({'error': 'Nombre invalide'}, status=400)
+        if n < 0:
+            return JsonResponse({'error': 'Nombre négatif interdit'}, status=400)
+        obj.nombre = n
+    obj.save()
+    return JsonResponse({
+        'success': True,
+        'id':      obj.pk,
+        'date':    obj.date.isoformat(),
+        'nombre':  obj.nombre,
+    })
+
+
+@login_required
+@require_POST
+def api_impression_delete(request, pk):
+    obj = get_object_or_404(ImpressionQR, pk=pk)
+    obj.delete()
+    return JsonResponse({'success': True})
 
 
 # ══════════════════════════════════════════════════════════════
-#  CARTOGRAPHIE MARCHANDS
+#  CARTOGRAPHIE (onglet intact)
 # ══════════════════════════════════════════════════════════════
 
 @login_required
 def carto_marchand(request):
-    """Carte Leaflet : points GPS individuels de chaque marchand."""
     if not marchand_cache_ready():
         marchand_bg_fetch()
         return render(request, 'dashboard/loading.html', {
@@ -231,9 +547,7 @@ def carto_marchand(request):
             'redirect_url':  request.path,
         })
 
-    submissions = fetch_marchands()
-    rows        = normalize_marchands(submissions)
-
+    rows = normalize_marchands(fetch_marchands())
     points = []
     for r in rows:
         lat = r.get('latitude')
@@ -247,98 +561,75 @@ def carto_marchand(request):
         except (TypeError, ValueError):
             continue
         points.append({
-            'lat':              lat_f,
-            'lng':              lng_f,
-            'nom':              r.get('nom_structure_marchand', ''),
-            'type':             r.get('type_structure_marchand', ''),
-            'profil':           r.get('profil_marchand', ''),
-            'region':           r.get('region', ''),
-            'departement':      r.get('departement', ''),
-            'adresse':          r.get('adresse', ''),
-            'num_marchand':     r.get('num_marchand_pull', ''),
-            'equipe':           r.get('equipe', ''),
+            'lat':          lat_f,
+            'lng':          lng_f,
+            'nom':          r.get('nom_structure_marchand', ''),
+            'type':         r.get('type_structure_marchand', ''),
+            'profil':       r.get('profil_marchand', ''),
+            'region':       r.get('region', ''),
+            'departement':  r.get('departement', ''),
+            'adresse':      r.get('adresse', ''),
+            'num_marchand': r.get('num_marchand_pull', ''),
+            'equipe':       r.get('equipe', ''),
         })
-
-    # Stats par région pour le panneau latéral
-    regions = {}
-    for p in points:
-        reg = p['region'] or 'Non renseigné'
-        regions[reg] = regions.get(reg, 0) + 1
-    regions_sorted = sorted(regions.items(), key=lambda x: x[1], reverse=True)
-
+    regions = Counter(p['region'] or 'Non renseigné' for p in points)
+    regions_sorted = sorted(regions.items(), key=lambda x: -x[1])
     return render(request, 'dashboard/carto_marchand.html', {
-        'points_json':   json.dumps(points, ensure_ascii=False),
-        'nb_points':     len(points),
-        'nb_total':      len(rows),
-        'regions_json':  json.dumps([{'region': r, 'count': c} for r, c in regions_sorted],
-                                    ensure_ascii=False),
-        'nb_regions':    len(regions),
+        'points_json':  json.dumps(points, ensure_ascii=False),
+        'nb_points':    len(points),
+        'nb_total':     len(rows),
+        'regions_json': json.dumps(
+            [{'region': r, 'count': c} for r, c in regions_sorted],
+            ensure_ascii=False,
+        ),
+        'nb_regions':   len(regions),
     })
 
 
 # ══════════════════════════════════════════════════════════════
-#  DIAGNOSTICS API
+#  DIAGNOSTICS
 # ══════════════════════════════════════════════════════════════
 
 def serve_pull_csv(request):
-    """
-    ── Endpoint public sécurisé par token ──────────────────────────
-    Sert pull_marchand.csv en direct pour que KoboToolbox puisse le
-    télécharger automatiquement via l'URL dans les médias du formulaire.
-
-    URL à configurer dans KoboToolbox médias (Formulaire 2) :
-      https://votre-domaine.com/api/pull-marchand-csv/?token=VOTRE_TOKEN
-
-    ► Si CSV_API_TOKEN est vide dans .env, l'endpoint est ouvert (dev).
-    ► En prod, définissez CSV_API_TOKEN avec une valeur aléatoire forte.
-    """
     from django.conf import settings as djset
     import os
 
-    # Vérification du token
     expected = getattr(djset, 'CSV_API_TOKEN', '')
     if expected:
-        received = request.GET.get('token', '')
-        if received != expected:
+        if request.GET.get('token', '') != expected:
             return HttpResponse('Accès refusé : token invalide.', status=403,
                                 content_type='text/plain')
-
     csv_path = djset.PULL_MARCHAND_CSV_PATH
-
-    # Si le fichier n'existe pas encore, on le génère à la volée
     if not os.path.exists(csv_path):
         from sync.csv_sync import fetch_marchand_rows, build_csv_content, save_csv_locally
-        submissions  = fetch_marchand_rows()
-        csv_content  = build_csv_content(submissions)
-        save_csv_locally(csv_content)
-
+        save_csv_locally(build_csv_content(fetch_marchand_rows()))
     if not os.path.exists(csv_path):
         return HttpResponse('CSV non disponible — aucune donnée.', status=503,
                             content_type='text/plain')
-
     with open(csv_path, 'rb') as f:
         content = f.read()
-
-    response = HttpResponse(content, content_type='text/csv')
-    response['Content-Disposition'] = 'inline; filename="pull_marchand.csv"'
-    response['Cache-Control'] = 'no-cache, no-store, must-revalidate'
-    response['X-Content-Type-Options'] = 'nosniff'
-    return response
+    resp = HttpResponse(content, content_type='text/csv')
+    resp['Content-Disposition'] = 'inline; filename="pull_marchand.csv"'
+    resp['Cache-Control'] = 'no-cache, no-store, must-revalidate'
+    resp['X-Content-Type-Options'] = 'nosniff'
+    return resp
 
 
 @login_required
 def cache_status(request):
-    """
-    Polling endpoint utilisé par la page de chargement.
-    GET /api/cache-status/?type=marchand|opener
-    Retourne {"ready": true} quand le cache est disponible.
-    """
     cache_type = request.GET.get('type', 'marchand')
     if cache_type == 'opener':
-        ready = opener_cache_ready()
+        ready   = opener_cache_ready()
+        error   = opener_last_error()
+        running = opener_fetch_running()
     else:
-        ready = marchand_cache_ready()
-    return JsonResponse({'ready': ready})
+        ready   = marchand_cache_ready()
+        error   = marchand_last_error()
+        running = marchand_fetch_running()
+    payload = {'ready': ready, 'running': running}
+    if not ready and error:
+        payload['error'] = error
+    return JsonResponse(payload)
 
 
 @login_required
@@ -346,14 +637,12 @@ def kobo_diagnostic(request):
     import requests as http_req
     from django.conf import settings as djset
     token = djset.KOBO_API_TOKEN
-    base  = djset.KOBO_BASE_URL
+    base = djset.KOBO_BASE_URL
     uid_m = djset.KOBO_MARCHAND_ASSET_UID
     uid_o = djset.KOBO_OPENER_ASSET_UID
 
     result = {'steps': []}
-    hdrs   = {'Authorization': f"Token {token}"}
-
-    # Auth
+    hdrs = {'Authorization': f"Token {token}"}
     try:
         r = http_req.get(f"{base}/api/v2/me/", headers=hdrs, timeout=10)
         result['steps'].append({
@@ -362,7 +651,6 @@ def kobo_diagnostic(request):
         })
     except Exception as e:
         result['steps'].append({'test': 'Authentification', 'ok': False, 'detail': str(e)})
-
     for label, uid in [('Formulaire Marchands', uid_m), ('Formulaire Opener', uid_o)]:
         if not uid:
             result['steps'].append({'test': label, 'ok': False, 'detail': 'UID non configuré'})
@@ -375,72 +663,32 @@ def kobo_diagnostic(request):
             })
         except Exception as e:
             result['steps'].append({'test': label, 'ok': False, 'detail': str(e)})
-
     result['all_ok'] = all(s['ok'] for s in result['steps'])
     return JsonResponse(result, json_dumps_params={'ensure_ascii': False})
 
 
-# ══════════════════════════════════════════════════════════════
-#  UTILITAIRE EXPORT XLSX
-# ══════════════════════════════════════════════════════════════
+@login_required
+def api_image_proxy(request):
+    import requests as http_req
+    from django.conf import settings as djset
 
-def _build_xlsx(rows, cols, labels, title, filename, sheet):
-    thin = Side(style='thin', color='CCCCCC')
-    brd  = Border(left=thin, right=thin, top=thin, bottom=thin)
-    wb = openpyxl.Workbook()
-    ws = wb.active
-    ws.title = sheet
-
-    nb_cols = len(cols)
-    last_col = openpyxl.utils.get_column_letter(nb_cols)
-
-    # Titre
-    ws.merge_cells(f"A1:{last_col}1")
-    tc = ws['A1']
-    tc.value     = title
-    tc.font      = Font(name='Arial', bold=True, color='FFFFFF', size=13)
-    tc.fill      = PatternFill('solid', start_color=BLUE)
-    tc.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-    ws.row_dimensions[1].height = 32
-
-    # En-têtes
-    for ci, col in enumerate(cols, 1):
-        c = ws.cell(row=2, column=ci, value=labels.get(col, col))
-        c.font      = Font(name='Arial', bold=True, color='FFFFFF', size=10)
-        c.fill      = PatternFill('solid', start_color=BLUE)
-        c.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-        c.border    = brd
-    ws.row_dimensions[2].height = 22
-
-    # Données
-    body_font = Font(name='Arial', size=10)
-    left_aln  = Alignment(vertical='center', wrap_text=True)
-    for ri, row in enumerate(rows, 3):
-        for ci, col in enumerate(cols, 1):
-            val  = row.get(col, '') or ''
-            cell = ws.cell(row=ri, column=ci, value=str(val))
-            cell.font      = body_font
-            cell.alignment = left_aln
-            cell.border    = brd
-            if ri % 2 == 0:
-                cell.fill = PatternFill('solid', start_color='EEF2FB')
-        ws.row_dimensions[ri].height = 18
-
-    # Largeurs auto
-    for ci, col in enumerate(cols, 1):
-        ws.column_dimensions[openpyxl.utils.get_column_letter(ci)].width = 20
-
-    ws.freeze_panes = 'A3'
-
-    buf = io.BytesIO()
-    wb.save(buf)
-    buf.seek(0)
-    resp = HttpResponse(
-        buf.read(),
-        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    )
-    resp['Content-Disposition'] = f'attachment; filename="{filename}"'
-    return resp
+    url = request.GET.get('url', '').strip()
+    if not url:
+        return HttpResponse('Paramètre url manquant.', status=400)
+    kobo_base = djset.KOBO_BASE_URL.rstrip('/')
+    if not url.startswith(kobo_base):
+        return HttpResponse('URL non autorisée.', status=403)
+    try:
+        resp = http_req.get(
+            url,
+            headers={'Authorization': f"Token {djset.KOBO_API_TOKEN}"},
+            timeout=20, stream=True,
+        )
+        if not resp.ok:
+            return HttpResponse(f'Image non disponible (HTTP {resp.status_code}).', status=502)
+        return HttpResponse(resp.content, content_type=resp.headers.get('Content-Type', 'image/jpeg'))
+    except Exception as exc:
+        return HttpResponse(f'Erreur proxy : {exc}', status=502)
 
 
 # ══════════════════════════════════════════════════════════════
@@ -449,7 +697,7 @@ def _build_xlsx(rows, cols, labels, title, filename, sheet):
 
 @admin_required
 def admin_users(request):
-    q     = request.GET.get('q', '').strip()
+    q = request.GET.get('q', '').strip()
     users = User.objects.all().order_by('-date_joined')
     if q:
         users = (
@@ -525,244 +773,3 @@ def admin_user_delete(request, user_id):
         messages.success(request, f"Utilisateur « {nom} » supprimé.")
         return redirect('admin_users')
     return render(request, 'dashboard/admin/user_confirm_delete.html', {'edited_user': user})
-
-
-# ══════════════════════════════════════════════════════════════
-#  DASHBOARD CRÉATION QR
-# ══════════════════════════════════════════════════════════════
-
-@login_required
-def dashboard_qr(request):
-    """Dashboard de traitement des demandes de création QR marchand."""
-    from .models import TraitementQR
-
-    if not marchand_cache_ready():
-        marchand_bg_fetch()
-        return render(request, 'dashboard/loading.html', {
-            'page_title':   'Création QR',
-            'poll_url':     '/api/cache-status/?type=marchand',
-            'redirect_url':  request.path,
-        })
-
-    submissions  = fetch_marchands()
-    rows         = normalize_marchands(submissions)
-    rows_dedup   = _deduplicate_by_marchand(rows)
-
-    # Récupérer tous les traitements stockés en base
-    traitements = {t.num_marchand: t for t in TraitementQR.objects.all()}
-
-    # Fusionner données Kobo + traitements DB
-    for row in rows_dedup:
-        num = row.get('num_marchand_pull', '')
-        t   = traitements.get(num)
-        if t:
-            row['traitement']  = t.traitement
-            row['raison_rejet'] = t.raison_rejet
-            row['qr_genere']   = t.qr_genere
-            row['updated_at']  = t.updated_at.strftime('%d/%m/%Y %H:%M') if t.updated_at else ''
-        else:
-            row['traitement']  = 'non_traite'
-            row['raison_rejet'] = ''
-            row['qr_genere']   = False
-            row['updated_at']  = ''
-
-    # ── KPIs QR ──────────────────────────────────────────────────
-    total        = len(rows_dedup)
-    valides      = sum(1 for r in rows_dedup if r['traitement'] == 'valide')
-    rejetes      = sum(1 for r in rows_dedup if r['traitement'] == 'rejete')
-    non_traites  = sum(1 for r in rows_dedup if r['traitement'] == 'non_traite')
-    qr_generes   = sum(1 for r in rows_dedup if r['qr_genere'])
-    traites      = valides + rejetes
-
-    kpis = {
-        'total':           total,
-        'valides':         valides,
-        'rejetes':         rejetes,
-        'non_traites':     non_traites,
-        'qr_generes':      qr_generes,
-        'qr_restants':     max(valides - qr_generes, 0),
-        'taux_validation': round(valides  / total   * 100, 1) if total  else 0,
-        'taux_traitement': round(traites  / total   * 100, 1) if total  else 0,
-    }
-
-    # Séries pour graphiques
-    traitement_labels = ['Validé', 'Rejeté', 'Non traité']
-    traitement_values = [valides, rejetes, non_traites]
-    qr_labels  = ['QR générés', 'En attente']
-    qr_values  = [qr_generes, max(valides - qr_generes, 0)]
-
-    context = {
-        'kpis':                  kpis,
-        'nb_rows':               total,
-        'cache_at':              marchand_cache_ts(),
-        'rows_json':             json.dumps(rows_dedup, ensure_ascii=False, default=str),
-        'traitement_labels_j':   json.dumps(traitement_labels),
-        'traitement_values_j':   json.dumps(traitement_values),
-        'qr_labels_j':           json.dumps(qr_labels),
-        'qr_values_j':           json.dumps(qr_values),
-    }
-    return render(request, 'dashboard/qr_creation.html', context)
-
-
-@login_required
-def api_qr_update(request, num_marchand):
-    """
-    AJAX POST — met à jour le traitement d'un dossier marchand.
-    Body JSON : { traitement?, raison_rejet?, qr_genere? }
-    """
-    if request.method != 'POST':
-        return JsonResponse({'error': 'Méthode non autorisée'}, status=405)
-
-    from .models import TraitementQR
-    try:
-        data = json.loads(request.body)
-    except (json.JSONDecodeError, ValueError):
-        return JsonResponse({'error': 'JSON invalide'}, status=400)
-
-    obj, _ = TraitementQR.objects.get_or_create(
-        num_marchand=num_marchand,
-        defaults={'updated_by': request.user},
-    )
-
-    if 'traitement' in data:
-        val = data['traitement']
-        if val in ('non_traite', 'valide', 'rejete'):
-            obj.traitement = val
-            # Réinitialiser la raison si le statut n'est plus "rejeté"
-            if val != 'rejete':
-                obj.raison_rejet = ''
-
-    if 'raison_rejet' in data:
-        obj.raison_rejet = str(data['raison_rejet'])
-
-    if 'qr_genere' in data:
-        obj.qr_genere = bool(data['qr_genere'])
-
-    obj.updated_by = request.user
-    obj.save()
-
-    return JsonResponse({
-        'success':      True,
-        'traitement':   obj.traitement,
-        'raison_rejet': obj.raison_rejet,
-        'qr_genere':    obj.qr_genere,
-    })
-
-
-@login_required
-def api_image_proxy(request):
-    """
-    Proxy authentifié pour les images KoboToolbox.
-    GET /api/kobo-image/?url=<download_url>
-    Vérifie que l'URL pointe vers KOBO_BASE_URL avant de transférer.
-    """
-    import requests as http_req
-    from django.conf import settings as djset
-
-    url = request.GET.get('url', '').strip()
-    if not url:
-        return HttpResponse('Paramètre url manquant.', status=400)
-
-    # Sécurité : uniquement les URLs KoboToolbox configurées
-    kobo_base = djset.KOBO_BASE_URL.rstrip('/')
-    if not url.startswith(kobo_base):
-        return HttpResponse('URL non autorisée.', status=403)
-
-    try:
-        resp = http_req.get(
-            url,
-            headers={'Authorization': f"Token {djset.KOBO_API_TOKEN}"},
-            timeout=20,
-            stream=True,
-        )
-        if not resp.ok:
-            return HttpResponse(f'Image non disponible (HTTP {resp.status_code}).', status=502)
-        content_type = resp.headers.get('Content-Type', 'image/jpeg')
-        return HttpResponse(resp.content, content_type=content_type)
-    except Exception as exc:
-        return HttpResponse(f'Erreur proxy : {exc}', status=502)
-
-
-@login_required
-def qr_generer_dossiers(request):
-    """
-    Génère un fichier ZIP contenant un sous-dossier par marchand.
-    Chaque sous-dossier est nommé d'après le numéro de téléphone du marchand
-    (ou le numéro marchand si le téléphone est absent).
-    """
-    if not marchand_cache_ready():
-        return HttpResponse(
-            "Données en cours de chargement. Réessayez dans 1-2 minutes.",
-            status=503, content_type='text/plain',
-        )
-
-    from .models import TraitementQR
-
-    submissions  = fetch_marchands()
-    rows         = normalize_marchands(submissions)
-    rows_dedup   = _deduplicate_by_marchand(rows)
-    traitements  = {t.num_marchand: t for t in TraitementQR.objects.all()}
-
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
-        for row in rows_dedup:
-            # num_marchand_pull = numéro de téléphone du marchand (identifiant unique)
-            num = row.get('num_marchand_pull', '') or ''
-            safe_name = num.replace('/', '_').replace('\\', '_').replace(':', '_').strip()
-            if not safe_name:
-                safe_name = 'inconnu'
-
-            t = traitements.get(num)
-            traitement_label = t.get_traitement_display() if t else 'Non traité'
-            raison           = (t.raison_rejet or '') if t else ''
-            qr_genere_label  = 'Oui' if (t and t.qr_genere) else 'Non'
-            updated_at_str   = t.updated_at.strftime('%d/%m/%Y %H:%M') if (t and t.updated_at) else ''
-
-            sep = '=' * 54
-            raison_line = f"Raison du rejet   : {raison}\n" if raison else ''
-
-            fiche = (
-                f"DOSSIER MARCHAND — Mixx by YAS\n"
-                f"{sep}\n"
-                f"\nAGENT COLLECTEUR\n"
-                f"N° Agent          : {row.get('num_agent', '')}\n"
-                f"ID Agent          : {row.get('agent_id', '')}\n"
-                f"Nom & Prénom      : {row.get('agent_nom_prenom', '')}\n"
-                f"Équipe            : {row.get('equipe', '')}\n"
-                f"Team              : {row.get('team', '')}\n"
-                f"\nSTRUCTURE MARCHANDE\n"
-                f"N° Tél Marchand   : {num}\n"
-                f"Nom               : {row.get('nom_structure_marchand', '')}\n"
-                f"Type              : {row.get('type_structure_marchand', '')}\n"
-                f"Profil            : {row.get('profil_marchand', '')}\n"
-                f"\nIDENTITÉ\n"
-                f"Nom/Prénom CNI    : {row.get('nom_prenom_cni', '')}\n"
-                f"CNI / Passeport   : {row.get('cni_passeport', '')}\n"
-                f"Pièces disponibles: {row.get('pieces_dispos', '')}\n"
-                f"NINEA             : {row.get('ninea', '')}\n"
-                f"RCCM              : {row.get('rccm', '')}\n"
-                f"\nCONTACT\n"
-                f"Contact gérant    : {row.get('numero_gerant', '')}\n"
-                f"Email gérant      : {row.get('email_gerant', '')}\n"
-                f"\nLOCALISATION\n"
-                f"Région            : {row.get('region', '')}\n"
-                f"Département       : {row.get('departement', '')}\n"
-                f"Adresse           : {row.get('adresse', '')}\n"
-                f"Latitude          : {row.get('latitude', '')}\n"
-                f"Longitude         : {row.get('longitude', '')}\n"
-                f"\nTRAITEMENT QR\n"
-                f"Statut            : {traitement_label}\n"
-                f"QR généré         : {qr_genere_label}\n"
-                f"{raison_line}"
-                f"\nDate remontée     : {row.get('date_remontee_marchand', '')}\n"
-                f"Dernière MàJ      : {updated_at_str}\n"
-                f"{sep}\n"
-            )
-
-            filepath = f"Dossiers_Marchands/{safe_name}/fiche_marchand.txt"
-            zf.writestr(filepath, fiche.encode('utf-8'))
-
-    buf.seek(0)
-    resp = HttpResponse(buf.read(), content_type='application/zip')
-    resp['Content-Disposition'] = 'attachment; filename="dossiers_marchands_mixx.zip"'
-    return resp

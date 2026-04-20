@@ -134,14 +134,32 @@
   </div>
 
   <!-- Spinner -->
-  <div class="spinner-ring"></div>
+  <div class="spinner-ring" id="spinner"></div>
 
-  <h2>Chargement des données — {{ page_title }}</h2>
-  <p class="subtitle">
+  <h2 id="heading">Chargement des données — {{ page_title }}</h2>
+  <p class="subtitle" id="subtitle">
     Récupération en cours depuis KoboToolbox.<br>
     Cette opération prend environ <strong>60–90 secondes</strong> la première fois.<br>
     Les chargements suivants seront <strong>instantanés</strong> grâce au cache.
   </p>
+
+  <!-- Bloc erreur (affiché seulement si le fetch échoue) -->
+  <div id="errorBox" style="display:none; background:#fee; border:1px solid #fcc;
+       border-radius:10px; padding:16px 20px; margin-bottom:20px; text-align:left;">
+    <div style="font-weight:700; color:#b22; margin-bottom:6px;">
+      ⚠️ Impossible de charger les données
+    </div>
+    <div id="errorMsg" style="font-size:.85rem; color:#722; line-height:1.5;"></div>
+    <div style="font-size:.75rem; color:#888; margin-top:10px;">
+      Vérifier <code>KOBO_API_TOKEN</code> et les UIDs dans <code>.env</code>,
+      puis redémarrer le serveur.
+    </div>
+    <button onclick="location.reload()" style="margin-top:12px; padding:6px 14px;
+        border:none; background:var(--mixx-blue); color:#fff; border-radius:8px;
+        cursor:pointer; font-family:inherit; font-size:.85rem;">
+      Réessayer
+    </button>
+  </div>
 
   <!-- Barre de progression animée -->
   <div class="progress-wrap">
@@ -221,31 +239,47 @@
     updateProgress();
   }, 1000);
 
-  // Polling statut cache
+  function showError(msg) {
+    clearInterval(ticker);
+    document.getElementById('spinner').style.display = 'none';
+    document.getElementById('heading').textContent = 'Erreur de chargement';
+    document.getElementById('subtitle').style.display = 'none';
+    document.querySelector('.progress-wrap').style.display = 'none';
+    document.querySelector('.status-text').style.display = 'none';
+    document.querySelector('.steps').style.display = 'none';
+    document.getElementById('errorMsg').textContent = msg;
+    document.getElementById('errorBox').style.display = 'block';
+  }
+
+  const MAX_WAIT_S = 180;   // timeout global : 3 minutes
+
   function poll() {
     pollCount++;
+    if (elapsed > MAX_WAIT_S) {
+      showError("Délai dépassé (3 min). Le serveur ne répond pas ou le fetch est bloqué.");
+      return;
+    }
     fetch(POLL_URL)
       .then(r => r.json())
       .then(data => {
         if (data.ready) {
-          // Cache prêt → animation finale + redirection
           clearInterval(ticker);
           bar.style.width = '100%';
           label.textContent = 'Données prêtes !';
           setStep(4);
           document.getElementById('step4').classList.add('done');
           setTimeout(() => { window.location.href = REDIRECT_TO; }, 600);
+        } else if (data.error && !data.running) {
+          showError(data.error);
         } else {
           setTimeout(poll, POLL_INTERVAL_MS);
         }
       })
       .catch(() => {
-        // Erreur réseau transitoire — réessayer
         setTimeout(poll, POLL_INTERVAL_MS);
       });
   }
 
-  // Démarrer le polling après 2 secondes
   setTimeout(poll, 2000);
 </script>
 </body>

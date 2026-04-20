@@ -1,283 +1,240 @@
 {% extends "dashboard/base.html" %}
 {% load static %}
 
-{% block title %}Dashboard Suivi Opener — Mixx{% endblock %}
-{% block page_title %}Dashboard Suivi Opener{% endblock %}
+{% block title %}Suivi Opener — Mixx{% endblock %}
+{% block page_title %}Suivi Opener (pose QR){% endblock %}
 
-{% block topbar_actions %}
-<button class="btn-refresh" onclick="location.reload()">
-  <i class="bi bi-arrow-clockwise"></i> Actualiser
-</button>
-<a href="{% url 'export_opener' %}" class="btn-export">
-  <i class="bi bi-file-earmark-excel"></i> Exporter XLSX
-</a>
+{% block extra_css %}
+<style>
+  .filter-bar {
+    background:#fff; border-radius:var(--card-radius);
+    padding:14px 18px; box-shadow:0 2px 16px rgba(27,20,100,.07);
+    margin-bottom:20px;
+  }
+  .filter-bar select {
+    border:1.5px solid #dde; border-radius:8px;
+    padding:7px 12px; font-size:.85rem;
+    font-family:'Poppins',sans-serif; background:#fff;
+    min-width:140px;
+  }
+  .filter-bar label {
+    font-size:.72rem; font-weight:600;
+    color:#666; text-transform:uppercase;
+    letter-spacing:.03em; margin-bottom:3px; display:block;
+  }
+  .thumb {
+    width:42px; height:42px; object-fit:cover;
+    border-radius:6px; cursor:pointer; border:1px solid #dde;
+  }
+  .thumb:hover { border-color:var(--yas-yellow); }
+</style>
 {% endblock %}
 
 {% block content %}
-<!-- ── En-tête ───────────────────────────────────────────────── -->
-<div class="page-header">
-  <h1><i class="bi bi-person-badge me-2" style="color:var(--yas-yellow);"></i>Suivi Création Marchand</h1>
-  <p>Formulaire 2 — Visites terrain des openers via KoBoToolbox &bull;
-    <strong style="color:var(--mixx-blue);">{{ nb_rows }}</strong> visites enregistrées</p>
+<div class="page-header d-flex align-items-start justify-content-between flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-person-badge me-2" style="color:var(--yas-yellow);"></i>Suivi Opener — Pose QR</h1>
+    <p>Formulaire 2 — Visites de pose des QR (dernière visite retenue par marchand)</p>
+  </div>
 </div>
 
-<!-- ── KPI Cards ─────────────────────────────────────────────── -->
-<div id="section-kpis" class="row g-3 mb-4">
+<!-- ── FILTRES ──────────────────────────────────────────── -->
+<form method="get" class="filter-bar d-flex flex-wrap gap-3 align-items-end">
+  <div>
+    <label>Équipe</label>
+    <select name="equipe" onchange="this.form.submit()">
+      <option value="">Tous</option>
+      {% for o in opts_equipe %}
+      <option value="{{ o }}" {% if filters.equipe == o %}selected{% endif %}>{{ o }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Profil</label>
+    <select name="profil" onchange="this.form.submit()">
+      <option value="">Tous</option>
+      {% for o in opts_profil %}
+      <option value="{{ o }}" {% if filters.profil == o %}selected{% endif %}>{{ o }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Type structure</label>
+    <select name="type" onchange="this.form.submit()">
+      <option value="">Tous</option>
+      {% for o in opts_type %}
+      <option value="{{ o }}" {% if filters.type == o %}selected{% endif %}>{{ o }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div>
+    <label>Région</label>
+    <select name="region" onchange="this.form.submit()">
+      <option value="">Toutes</option>
+      {% for o in opts_region %}
+      <option value="{{ o }}" {% if filters.region == o %}selected{% endif %}>{{ o }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <a href="{% url 'dashboard_opener' %}" class="btn btn-sm btn-outline-secondary" style="border-radius:8px;">
+    <i class="bi bi-x-circle"></i> Réinitialiser
+  </a>
+</form>
 
-  <div class="col-6 col-md-4 col-lg-2">
+<!-- ── KPIs ─────────────────────────────────────────────── -->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
     <div class="kpi-card">
-      <div class="kpi-icon blue"><i class="bi bi-clipboard2-check-fill"></i></div>
-      <div class="kpi-value">{{ kpis.total }}</div>
-      <div class="kpi-label">Total visites</div>
+      <div class="kpi-icon blue"><i class="bi bi-calendar-range"></i></div>
+      <div class="kpi-value">{{ kpis.duree_jours }}</div>
+      <div class="kpi-label">Jours de pose</div>
     </div>
   </div>
-
-  <div class="col-6 col-md-4 col-lg-2">
+  <div class="col-6 col-md-3">
     <div class="kpi-card yellow">
-      <div class="kpi-icon yellow"><i class="bi bi-shop"></i></div>
-      <div class="kpi-value">{{ kpis.marchands_uniques }}</div>
-      <div class="kpi-label">Marchands uniques</div>
-      <span class="kpi-badge info">
-        {{ kpis.total }} visites
-      </span>
+      <div class="kpi-icon yellow"><i class="bi bi-qr-code"></i></div>
+      <div class="kpi-value">{{ kpis.total }}</div>
+      <div class="kpi-label">QR posés</div>
     </div>
   </div>
-
-  <div class="col-6 col-md-4 col-lg-2">
-    <div class="kpi-card green">
-      <div class="kpi-icon green"><i class="bi bi-geo-alt-fill"></i></div>
-      <div class="kpi-value">{{ kpis.avec_gps }}</div>
-      <div class="kpi-label">Visites géolocalisées</div>
-      <span class="kpi-badge up">{{ kpis.taux_gps }}%</span>
-    </div>
-  </div>
-
-  <div class="col-6 col-md-4 col-lg-2">
+  <div class="col-6 col-md-2">
     <div class="kpi-card teal">
-      <div class="kpi-icon teal"><i class="bi bi-rulers"></i></div>
-      <div class="kpi-value">{{ kpis.dist_moy|floatformat:0 }}<span style="font-size:1rem; font-weight:500;"> m</span></div>
-      <div class="kpi-label">Distance moy. opener↔marchand</div>
+      <div class="kpi-icon teal"><i class="bi bi-clock-history"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j0 }}</div>
+      <div class="kpi-label">Aujourd'hui</div>
     </div>
   </div>
-
-  <div class="col-6 col-md-4 col-lg-2">
+  <div class="col-6 col-md-2">
     <div class="kpi-card purple">
-      <div class="kpi-icon purple"><i class="bi bi-clock-fill"></i></div>
-      <div class="kpi-value">{{ kpis.duree_moy|floatformat:1 }}<span style="font-size:1rem; font-weight:500;"> min</span></div>
-      <div class="kpi-label">Durée moy. par visite</div>
+      <div class="kpi-icon purple"><i class="bi bi-calendar-minus"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j1 }}</div>
+      <div class="kpi-label">Hier</div>
     </div>
   </div>
-
-  <div class="col-6 col-md-4 col-lg-2">
+  <div class="col-6 col-md-2">
     <div class="kpi-card orange">
-      <div class="kpi-icon orange"><i class="bi bi-map"></i></div>
-      <div class="kpi-value">{{ kpis.nb_regions }}</div>
-      <div class="kpi-label">Régions couvertes</div>
+      <div class="kpi-icon orange"><i class="bi bi-calendar-week"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j7 }}</div>
+      <div class="kpi-label">7 derniers jours</div>
     </div>
   </div>
-
 </div>
 
-<!-- ── Graphiques ─────────────────────────────────────────────── -->
-<div id="section-charts" class="row g-3 mb-4">
-
-  <!-- Évolution mensuelle des visites -->
-  <div class="col-12 col-lg-8">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-graph-up me-1"></i>Évolution mensuelle des visites</div>
-      <canvas id="chartMois" height="200"></canvas>
+<!-- ── GRAPHIQUES ───────────────────────────────────────── -->
+<div class="row g-3 mb-4">
+  <div class="col-lg-6 col-xl-3">
+    <div class="chart-card"><div class="chart-title">Par équipe</div>
+      <canvas id="chartEquipe" height="220"></canvas>
     </div>
   </div>
-
-  <!-- Type de structure visitée (doughnut) -->
-  <div class="col-12 col-md-6 col-lg-4">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-pie-chart-fill me-1"></i>Type de structure</div>
-      <canvas id="chartType" height="240"></canvas>
+  <div class="col-lg-6 col-xl-3">
+    <div class="chart-card"><div class="chart-title">Par profil</div>
+      <canvas id="chartProfil" height="220"></canvas>
     </div>
   </div>
-
-  <!-- Top marchands les plus visités (bar horizontal) -->
-  <div class="col-12 col-lg-6">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-bar-chart-steps me-1"></i>Top 8 marchands les plus visités</div>
-      <canvas id="chartMarchands" height="240"></canvas>
+  <div class="col-lg-6 col-xl-3">
+    <div class="chart-card"><div class="chart-title">Par type</div>
+      <canvas id="chartType" height="220"></canvas>
     </div>
   </div>
-
-  <!-- Visites par région (bar) -->
-  <div class="col-12 col-lg-6">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-bar-chart-fill me-1"></i>Visites par région</div>
-      <canvas id="chartRegion" height="240"></canvas>
+  <div class="col-lg-6 col-xl-3">
+    <div class="chart-card"><div class="chart-title">Par région</div>
+      <canvas id="chartRegion" height="220"></canvas>
     </div>
   </div>
-
-  <!-- Profil marchand (doughnut) -->
-  <div class="col-12 col-md-6">
-    <div class="chart-card h-100">
-      <div class="chart-title"><i class="bi bi-diagram-3-fill me-1"></i>Profil des marchands visités</div>
-      <canvas id="chartProfil" height="200"></canvas>
-    </div>
-  </div>
-
 </div>
 
-<!-- ── Tableau de données ─────────────────────────────────────── -->
-<div id="section-table" class="table-card">
+<!-- ── TABLE ────────────────────────────────────────────── -->
+<div class="table-card">
   <div class="table-header">
-    <div class="table-title"><i class="bi bi-table me-1"></i>Données Suivi Opener</div>
+    <div class="table-title">Liste des poses QR</div>
   </div>
   <div class="table-responsive">
-    <table id="dataTableOpener" class="table table-hover table-bordered align-middle w-100" style="font-size:.82rem;">
+    <table id="dataTableOpener" class="table table-hover" style="width:100%">
       <thead>
         <tr>
-          <th>N° Marchand</th>
+          <th>Date remontée</th>
+          <th>Numéro marchand</th>
+          <th>Équipe</th>
+          <th>Numéro opener</th>
           <th>Nom structure</th>
-          <th>Type</th>
+          <th>Type structure</th>
           <th>Profil</th>
+          <th>CNI / Passeport</th>
           <th>Région</th>
           <th>Département</th>
           <th>Adresse</th>
-          <th>Lat. Marchand</th>
-          <th>Long. Marchand</th>
-          <th>Lat. Opener</th>
-          <th>Long. Opener</th>
+          <th>Date pose QR</th>
           <th>Distance (m)</th>
-          <th>Durée (min)</th>
-          <th>Date suivi</th>
+          <th>Photo QR</th>
         </tr>
       </thead>
-      <tbody></tbody>
     </table>
   </div>
 </div>
 {% endblock %}
 
 {% block extra_js %}
-<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 <script>
-const moisLabels    = {{ mois_labels_j|safe }};
-const moisValues    = {{ mois_values_j|safe }};
-const typeLabels    = {{ type_labels_j|safe }};
-const typeValues    = {{ type_values_j|safe }};
-const profilLabels  = {{ profil_labels_j|safe }};
-const profilValues  = {{ profil_values_j|safe }};
-const regionLabels  = {{ region_labels_j|safe }};
-const regionValues  = {{ region_values_j|safe }};
-const marchandLabels = {{ marchand_labels_j|safe }};
-const marchandValues = {{ marchand_values_j|safe }};
+const ROWS = {{ rows_json|safe }};
+const PALETTE = ['#1B1464','#FFC000','#3D2B8E','#2D2391','#00cfe8','#28c76f','#ff9f43','#ea5455','#9c27b0','#795548'];
 
-Chart.defaults.font.family = 'Poppins';
-const PALETTE = ['#1B1464','#FFC000','#28c76f','#ea5455','#00cfe8','#ff9f43','#3D2B8E','#7367f0','#2D2391','#FFD440'];
+function imgCell(url) {
+  if (!url) return '<span class="text-muted">—</span>';
+  const proxy = '/api/kobo-image/?url=' + encodeURIComponent(url);
+  return `<a href="${proxy}" target="_blank"><img src="${proxy}" class="thumb" loading="lazy"/></a>`;
+}
+function dateFr(iso) {
+  if (!iso || iso.length < 10) return '';
+  const [y,m,d] = iso.substring(0,10).split('-');
+  return `${d}/${m}/${y}`;
+}
 
-/* Évolution mensuelle */
-new Chart(document.getElementById('chartMois'), {
-  type: 'bar',
-  data: {
-    labels: moisLabels,
-    datasets: [
-      { label: 'Visites', data: moisValues, backgroundColor: '#1B1464', borderRadius: 5, yAxisID: 'y' },
-      { label: 'Tendance', data: moisValues, type: 'line', borderColor: '#FFC000', backgroundColor: 'transparent',
-        borderWidth: 2.5, pointRadius: 4, tension: 0.4, yAxisID: 'y' }
-    ]
-  },
-  options: {
-    responsive: true, maintainAspectRatio: true,
-    plugins: { legend: { position: 'top', labels: { font: { size: 11 } } } },
-    scales: { y: { beginAtZero: true } }
-  }
-});
-
-/* Type de structure */
-new Chart(document.getElementById('chartType'), {
-  type: 'doughnut',
-  data: { labels: typeLabels, datasets: [{ data: typeValues, backgroundColor: PALETTE, borderWidth: 2 }] },
-  options: {
-    responsive: true, maintainAspectRatio: true, cutout: '62%',
-    plugins: { legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } } }
-  }
-});
-
-/* Top marchands visités */
-new Chart(document.getElementById('chartMarchands'), {
-  type: 'bar',
-  data: {
-    labels: marchandLabels,
-    datasets: [{ label: 'Visites', data: marchandValues, backgroundColor: '#3D2B8E', borderRadius: 5, hoverBackgroundColor: '#FFC000' }]
-  },
-  options: {
-    indexAxis: 'y', responsive: true, maintainAspectRatio: true,
-    plugins: { legend: { display: false } },
-    scales: { x: { beginAtZero: true } }
-  }
-});
-
-/* Par région */
-new Chart(document.getElementById('chartRegion'), {
-  type: 'bar',
-  data: {
-    labels: regionLabels,
-    datasets: [{ label: 'Visites', data: regionValues, backgroundColor: '#1B1464', borderRadius: 5, hoverBackgroundColor: '#FFC000' }]
-  },
-  options: {
-    responsive: true, maintainAspectRatio: true,
-    plugins: { legend: { display: false } },
-    scales: { y: { beginAtZero: true } }
-  }
-});
-
-/* Profil marchand */
-new Chart(document.getElementById('chartProfil'), {
-  type: 'doughnut',
-  data: { labels: profilLabels, datasets: [{ data: profilValues, backgroundColor: ['#1B1464','#FFC000','#28c76f'], borderWidth: 2 }] },
-  options: {
-    responsive: true, maintainAspectRatio: true, cutout: '60%',
-    plugins: { legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } } }
-  }
-});
-
-/* DataTable — données injectées directement (pas d'appel AJAX) */
-const openerRows = {{ rows_json|safe }};
-$(document).ready(function () {
+$(function() {
   $('#dataTableOpener').DataTable({
-    data: openerRows,
-    columns: [
-      { data: 'num_marchand_pull',      defaultContent: '—' },
-      { data: 'nom_structure_marchand', defaultContent: '—' },
-      { data: 'type_structure_marchand',defaultContent: '—' },
-      { data: 'profil_marchand',        defaultContent: '—' },
-      { data: 'region',                 defaultContent: '—' },
-      { data: 'departement',            defaultContent: '—' },
-      { data: 'adresse',                defaultContent: '—' },
-      { data: 'latitude_marchand',      defaultContent: '—' },
-      { data: 'longitude_marchand',     defaultContent: '—' },
-      { data: 'latitude_opener',        defaultContent: '—' },
-      { data: 'longitude_opener',       defaultContent: '—' },
-      {
-        data: 'distance_m', defaultContent: '—',
-        render: function(d) {
-          if (!d || d === '—') return '—';
-          const v = parseFloat(d);
-          return isNaN(v) ? d : v.toFixed(0) + ' m';
-        }
-      },
-      { data: 'duree_visite_min', defaultContent: '—' },
-      { data: 'date_suivi',       defaultContent: '—' },
-    ],
-    dom: '<"d-flex justify-content-between align-items-center mb-3 flex-wrap gap-2"Bf>rtip',
-    buttons: [
-      { extend: 'excelHtml5', text: '<i class="bi bi-file-earmark-excel me-1"></i> Excel',
-        className: 'dt-button', title: 'Suivi Opener Mixx', filename: 'suivi_opener_mixx' },
-      { extend: 'csvHtml5', text: '<i class="bi bi-filetype-csv me-1"></i> CSV',
-        className: 'dt-button', filename: 'suivi_opener_mixx' },
-      { extend: 'print', text: '<i class="bi bi-printer me-1"></i> Imprimer',
-        className: 'dt-button' },
-    ],
-    language: { url: 'https://cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json' },
+    data: ROWS,
+    deferRender: true,
     pageLength: 25,
-    order: [[13, 'desc']],
+    lengthMenu: [[10,25,50,100,-1],[10,25,50,100,'Tous']],
+    dom: '<"row mb-2"<"col-md-6"B><"col-md-6 text-end"f>>rt<"row mt-2"<"col-md-6"l><"col-md-6"p>>i',
+    buttons: [
+      {extend:'excelHtml5', text:'<i class="bi bi-file-earmark-excel"></i> Excel',
+       exportOptions:{columns:':visible:not(.no-export)'}},
+      {extend:'csvHtml5',   text:'<i class="bi bi-filetype-csv"></i> CSV',
+       exportOptions:{columns:':visible:not(.no-export)'}},
+    ],
+    language: {url:'//cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json'},
+    order: [[0,'desc']],
+    columns: [
+      {data:'date_remontee_marchand', render:(d)=>dateFr(d)},
+      {data:'num_marchand_pull'},
+      {data:'equipe'},
+      {data:'num_opener'},
+      {data:'nom_structure_marchand'},
+      {data:'type_structure_marchand'},
+      {data:'profil_marchand'},
+      {data:'cni_passeport'},
+      {data:'region'},
+      {data:'departement'},
+      {data:'adresse'},
+      {data:'date_depose', render:(d)=>dateFr(d)},
+      {data:'distance_m'},
+      {data:'photo_qr_url', render:(u)=>imgCell(u), className:'no-export'},
+    ],
   });
 });
+
+function pie(id, labels, values) {
+  new Chart(document.getElementById(id), {
+    type: 'doughnut',
+    data: {labels, datasets:[{data:values, backgroundColor:PALETTE}]},
+    options: {responsive:true, plugins:{legend:{position:'bottom', labels:{font:{size:10}}}}}
+  });
+}
+pie('chartEquipe', {{ equipes_labels_j|safe }}, {{ equipes_values_j|safe }});
+pie('chartProfil', {{ profils_labels_j|safe }}, {{ profils_values_j|safe }});
+pie('chartType',   {{ types_labels_j|safe }},   {{ types_values_j|safe }});
+pie('chartRegion', {{ regions_labels_j|safe }}, {{ regions_values_j|safe }});
 </script>
 {% endblock %}

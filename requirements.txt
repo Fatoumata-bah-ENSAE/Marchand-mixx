@@ -7,6 +7,10 @@ crispy-bootstrap5>=0.7
 # Planification automatique du sync pull_marchand.csv
 APScheduler>=3.10
 
+# Import ponctuel depuis Google Sheet (management command import_sheet)
+gspread>=6.0
+google-auth>=2.0
+
 # Production
 gunicorn>=21.2
 whitenoise>=6.6
