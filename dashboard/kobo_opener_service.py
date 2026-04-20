@@ -1,17 +1,12 @@
 """
-Service KoBoToolbox — Formulaire 2 : SUIVI MARCHAND (pose QR / activité opener)
+Service KoBoToolbox — Formulaire 2 : SUIVI CREATION MARCHAND (pose QR)
 
-Le formulaire réel a pour schéma (vérifié 2026-04-20) :
-    numero_opener
-    section_marchand/numero_marchand, profil_marchand, type_structure
-    section_clients/numero_clients, montant, application_paiements
+Schéma réel (UID ayh8HRC2qo2u3yLnBrQBU7, vérifié 2026-04-20) : champs à plat,
+alimentés par pull_marchand.csv côté Kobo. Tous les libellés viennent déjà
+en clair dans les var_* ; on se contente de normaliser la casse.
 
-Le formulaire ne contient PAS : équipe, région, adresse, nom structure, CNI,
-photo, coordonnées. On enrichit donc chaque ligne via un LOOKUP sur le cache
-Marchand (kobo_marchand_service) par numéro de marchand.
-
-Règle de comptage : on garde la DERNIÈRE transaction par numero_marchand
-(dedup avant cache) → un marchand = une ligne "Pose QR".
+Règle de comptage : plusieurs visites possibles par marchand → on garde
+la DERNIÈRE (dedup par numero_marchand AVANT l'écriture en cache).
 """
 import logging
 import threading
@@ -36,13 +31,23 @@ HEADERS = lambda: {
     'Accept': 'application/json',
 }
 
-# ── Codes Kobo → libellés (identiques au formulaire Marchand) ───
-TYPE_STRUCTURE_MAP = {
-    '1': 'SUPER MARCHE', '2': 'PHARMACIE',
-    '3': 'RESTAURANT',   '4': 'COMMERCE',
-    '5': 'AUTRE',
+# ── Normalisations (casse + fautes de saisie observées) ─────────
+EQUIPE_NORMALIZE = {
+    'mixx': 'Mixx', 'MIXX': 'Mixx', 'Mixx': 'Mixx',
+    'top image': 'Top Image', 'TOP IMAGE': 'Top Image',
+    'Top image': 'Top Image', 'Top Image': 'Top Image',
 }
-PROFIL_MAP = {'1': 'ALLEGE', '2': 'CLASSIQUE'}
+TYPE_STRUCTURE_NORMALIZE = {
+    'COMMERCE': 'COMMERCE', 'COMMEERCE': 'COMMERCE',
+    'SUPER MARCHE': 'SUPER MARCHE', 'SUPERMARCHE': 'SUPER MARCHE',
+    'RESTAURANT': 'RESTAURANT',
+    'PHARMACIE': 'PHARMACIE',
+    'AUTRE': 'AUTRE',
+}
+PROFIL_NORMALIZE = {
+    'ALLEGE': 'ALLEGE', 'Allege': 'ALLEGE', 'allege': 'ALLEGE', 'ALLÉGÉ': 'ALLEGE',
+    'CLASSIQUE': 'CLASSIQUE', 'Classique': 'CLASSIQUE', 'classique': 'CLASSIQUE',
+}
 
 LABELS = {
     'date_remontee_marchand': 'Date',
@@ -64,105 +69,136 @@ LABELS = {
 
 # ── Helpers ──────────────────────────────────────────────────────
 
-def _pick(sub, *keys):
-    """Première valeur non vide parmi les clés (flat ou group-prefixed)."""
-    for k in keys:
-        v = sub.get(k)
-        if v not in (None, ''):
-            return v
+def _fix_mojibake(text: str) -> str:
+    """Répare 'ThiÃ¨s' → 'Thiès' si la chaîne a été mal décodée."""
+    if not text:
+        return text
+    try:
+        return text.encode('latin-1').decode('utf-8')
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text
+
+
+def _clean_text(s: str) -> str:
+    s = _fix_mojibake(s)
+    return ' '.join(s.split()).strip()
+
+
+def _norm_region(s: str) -> str:
+    s = _clean_text(s)
+    if not s:
+        return s
+    t = s.title()
+    fixes = {
+        'St Louis':     'Saint-Louis',
+        'Saint Louis':  'Saint-Louis',
+        'Saint-Louis':  'Saint-Louis',
+        'Saintlouis':   'Saint-Louis',
+        'Thies':        'Thiès',
+        'Thiès':        'Thiès',
+        'Sedhiou':      'Sédhiou',
+        'Sédhiou':      'Sédhiou',
+        'Kedougou':     'Kédougou',
+        'Kédougou':     'Kédougou',
+    }
+    return fixes.get(t, t)
+
+
+def _norm_departement(s: str) -> str:
+    s = _clean_text(s)
+    if not s:
+        return s
+    t = s.title()
+    fixes = {
+        'Thies':       'Thiès',
+        'Sedhiou':     'Sédhiou',
+        'Kedougou':    'Kédougou',
+        'Guediawaye':  'Guédiawaye',
+        'Mbacke':      'Mbacké',
+        'Saintlouis':  'Saint-Louis',
+        'Saint Louis': 'Saint-Louis',
+    }
+    return fixes.get(t, t)
+
+
+def _decode_gps_field(raw):
+    if raw:
+        parts = str(raw).split()
+        if len(parts) >= 2:
+            try:
+                return float(parts[0]), float(parts[1])
+            except (ValueError, TypeError):
+                pass
+    return None, None
+
+
+def _photo_url(sub):
+    """URL de la photo QR marchand si présente dans les _attachments."""
+    fname = str(sub.get('photo') or '').rsplit('/', 1)[-1]
+    if not fname:
+        return ''
+    for att in (sub.get('_attachments') or []):
+        basename = (att.get('filename', '') or '').rsplit('/', 1)[-1]
+        if basename == fname:
+            return att.get('download_url', '') or ''
     return ''
 
 
 def _normalize_one(sub):
-    """
-    Extrait les champs réellement présents dans le formulaire Opener.
-    Les champs structurels (équipe, région, adresse…) sont laissés vides
-    ici ; ils sont ajoutés au merge via _enrich_from_marchand().
-    """
-    num = str(_pick(sub, 'section_marchand/numero_marchand', 'numero_marchand') or '').strip()
-    num_opener = str(_pick(sub, 'numero_opener') or '').strip()
-    profil_raw = str(_pick(sub, 'section_marchand/profil_marchand', 'profil_marchand') or '')
-    type_raw = str(_pick(sub, 'section_marchand/type_structure', 'type_structure') or '')
+    # GPS opener : champs dédiés sinon extraction depuis coordonnee_gps
+    lat_op = sub.get('user_latitude')
+    lng_op = sub.get('user_longitude')
+    if lat_op is None or lng_op is None:
+        lat_op, lng_op = _decode_gps_field(sub.get('coordonnee_gps', ''))
 
-    submitted = str(sub.get('_submission_time') or '')
-    start_raw = str(sub.get('start') or '')[:10]
-    date_iso = submitted[:10] or start_raw
+    # distance_m : filtrer les aberrations (GPS 0,0 ⇒ valeurs délirantes)
+    try:
+        d = float(sub.get('distance_m') or 0)
+        dist_m = round(d, 1) if 0 < d < 100000 else ''
+    except (ValueError, TypeError):
+        dist_m = ''
+
+    eq_raw = _clean_text(str(sub.get('var_equipe') or ''))
+    equipe = EQUIPE_NORMALIZE.get(eq_raw, EQUIPE_NORMALIZE.get(eq_raw.lower(), eq_raw))
+
+    type_raw = _clean_text(str(sub.get('var_type_structure') or '')).upper()
+    type_struct = TYPE_STRUCTURE_NORMALIZE.get(type_raw, type_raw)
+
+    profil_raw = _clean_text(str(sub.get('var_profil_marchand') or ''))
+    profil = PROFIL_NORMALIZE.get(profil_raw, profil_raw.upper())
+
+    date_iso = (
+        _clean_text(str(sub.get('var_date_remontee_marchand') or ''))
+        or (sub.get('start') or '')[:10]
+        or (sub.get('_submission_time') or '')[:10]
+    )
 
     return {
-        'num_marchand_pull':       num,
-        'num_opener':              num_opener,
-        'profil_marchand':         PROFIL_MAP.get(profil_raw, profil_raw),
-        'type_structure_marchand': TYPE_STRUCTURE_MAP.get(type_raw, type_raw),
-
-        # Champs enrichis plus bas via lookup Marchand :
-        'equipe':                  '',
-        'nom_structure_marchand':  '',
-        'cni_passeport':           '',
-        'region':                  '',
-        'departement':             '',
-        'adresse':                 '',
-        'photo_qr_url':            '',
-        'distance_m':              '',
-
+        'num_marchand_pull':       str(sub.get('numero_marchand') or '').strip(),
+        'equipe':                  equipe,
+        'num_opener':              str(sub.get('var_num_opener') or ''),
+        'nom_structure_marchand':  _clean_text(str(sub.get('var_nom_structure') or '')),
+        'type_structure_marchand': type_struct,
+        'profil_marchand':         profil,
+        'cni_passeport':           _clean_text(str(sub.get('var_cni_passeport') or '')),
+        'region':                  _norm_region(str(sub.get('var_region') or '')),
+        'departement':             _norm_departement(str(sub.get('var_departement') or '')),
+        'adresse':                 _clean_text(str(sub.get('var_adresse') or '')),
+        'latitude_marchand':       sub.get('var_latitude') or '',
+        'longitude_marchand':      sub.get('var_longitude') or '',
+        'latitude_opener':         lat_op if lat_op is not None else '',
+        'longitude_opener':        lng_op if lng_op is not None else '',
+        'distance_m':              dist_m,
         'date_remontee_marchand':  date_iso,
-        'date_depose':             start_raw or date_iso,
-        '_submission_time':        submitted,
+        'date_depose':             (sub.get('start') or '')[:10] or date_iso,
+        'photo_qr_url':            _photo_url(sub),
+        '_submission_time':        sub.get('_submission_time') or '',
         '_id':                     str(sub.get('_id') or ''),
     }
 
 
-def _enrich_from_marchand(rows: list) -> list:
-    """
-    Joint chaque ligne Opener à sa fiche Marchand correspondante
-    (via num_marchand_pull) pour ajouter équipe, région, département,
-    adresse, nom structure, CNI, photo établissement.
-    """
-    try:
-        from . import kobo_marchand_service as km
-        marchand_rows = km.fetch_rows() or []
-    except Exception as e:
-        logger.warning("Opener : lookup marchand indisponible (%s)", e)
-        return rows
-
-    if not marchand_rows:
-        logger.warning("Opener : cache marchand vide, pas d'enrichissement.")
-        return rows
-
-    # Index : numéro marchand → dernière fiche connue (par _submission_time)
-    idx: dict = {}
-    for m in marchand_rows:
-        n = (m.get('num_marchand_pull') or '').strip()
-        if not n:
-            continue
-        prev = idx.get(n)
-        if prev is None or (m.get('_submission_time') or '') > (prev.get('_submission_time') or ''):
-            idx[n] = m
-
-    enriched = 0
-    for r in rows:
-        m = idx.get(r['num_marchand_pull'])
-        if not m:
-            continue
-        enriched += 1
-        r['equipe']                  = m.get('equipe') or ''
-        r['nom_structure_marchand']  = m.get('nom_structure_marchand') or ''
-        r['cni_passeport']           = m.get('cni_passeport') or ''
-        r['region']                  = m.get('region') or ''
-        r['departement']             = m.get('departement') or ''
-        r['adresse']                 = m.get('adresse') or ''
-        r['photo_qr_url']            = m.get('photo_etablissement_url') or ''
-        # Si profil/type sont vides dans Opener, hériter de Marchand
-        if not r.get('profil_marchand'):
-            r['profil_marchand'] = m.get('profil_marchand') or ''
-        if not r.get('type_structure_marchand'):
-            r['type_structure_marchand'] = m.get('type_structure_marchand') or ''
-
-    logger.info("Opener : %d / %d lignes enrichies via cache Marchand.", enriched, len(rows))
-    return rows
-
-
 def deduplicate_last(rows: list) -> list:
-    """Garde la dernière visite par num_marchand_pull (par _submission_time)."""
+    """Dernière visite par numero_marchand (par _submission_time)."""
     latest: dict = {}
     for r in rows:
         num = (r.get('num_marchand_pull') or '').strip()
@@ -225,7 +261,7 @@ def start_background_fetch():
     logger.info("Opener : thread fetch démarré.")
 
 
-def _do_fetch(limit=30000):
+def _do_fetch(limit=15000):
     global _mem_rows, _mem_time, _last_error
     _last_error = None
 
@@ -281,10 +317,9 @@ def _do_fetch(limit=30000):
 
     raw_count = len(rows)
     rows = deduplicate_last(rows)
-    rows = _enrich_from_marchand(rows)
 
     logger.info(
-        "Opener : %d transactions brutes → %d marchands uniques (dedup + enrichissement).",
+        "Opener : %d soumissions brutes → %d marchands uniques (dedup par numero_marchand).",
         raw_count, len(rows),
     )
     now_str = datetime.now().strftime('%d/%m/%Y à %H:%M')
