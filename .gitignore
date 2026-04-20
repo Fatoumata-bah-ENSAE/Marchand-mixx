@@ -1,8 +1,11 @@
 .env
 *.pyc
 __pycache__/
+.venv/
 db.sqlite3
 staticfiles/
 media/pull_data/*.csv
 .DS_Store
 *.log
+.claude/worktrees/
+acc*_projet.txt

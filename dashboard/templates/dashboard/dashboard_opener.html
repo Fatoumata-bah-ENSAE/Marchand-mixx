@@ -1,8 +1,8 @@
 {% extends "dashboard/base.html" %}
 {% load static %}
 
-{% block title %}Suivi Opener — Mixx{% endblock %}
-{% block page_title %}Suivi Opener (pose QR){% endblock %}
+{% block title %}Pose QR — Mixx{% endblock %}
+{% block page_title %}Pose QR{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -27,18 +27,67 @@
     border-radius:6px; cursor:pointer; border:1px solid #dde;
   }
   .thumb:hover { border-color:var(--yas-yellow); }
+  tfoot input {
+    width: 100%; padding: 3px 6px; font-size: .75rem;
+    border: 1px solid #dde; border-radius: 4px;
+    font-family: 'Poppins', sans-serif;
+  }
+  tfoot th { background: #f5f6fb !important; color: var(--mixx-blue); font-weight:600; }
+  .chart-card canvas { max-height: 280px !important; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="page-header d-flex align-items-start justify-content-between flex-wrap gap-2">
-  <div>
-    <h1><i class="bi bi-person-badge me-2" style="color:var(--yas-yellow);"></i>Suivi Opener — Pose QR</h1>
-    <p>Formulaire 2 — Visites de pose des QR (dernière visite retenue par marchand)</p>
+<div class="page-header">
+  <h1><i class="bi bi-person-badge me-2" style="color:var(--yas-yellow);"></i>Pose QR</h1>
+</div>
+
+<!-- ══════════════════ 1. KPIs ══════════════════ -->
+<!--
+  Calcul des KPIs (documenté) :
+  - duree_jours : (today - min(date_depose)) + 1 sur les lignes après dedup
+  - total       : len(filtered)  → marchands uniques visités (dedup par num_marchand_pull, dernière visite retenue)
+  - nb_j0/j1/j7 : count(date_depose == today | today-1 | today-7)
+-->
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3 col-lg">
+    <div class="kpi-card">
+      <div class="kpi-icon blue"><i class="bi bi-calendar-range"></i></div>
+      <div class="kpi-value">{{ kpis.duree_jours }}</div>
+      <div class="kpi-label">Jours de pose</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-lg">
+    <div class="kpi-card yellow">
+      <div class="kpi-icon yellow"><i class="bi bi-qr-code"></i></div>
+      <div class="kpi-value">{{ kpis.total }}</div>
+      <div class="kpi-label">QR posés (uniques)</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-lg">
+    <div class="kpi-card teal">
+      <div class="kpi-icon teal"><i class="bi bi-clock-history"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j0 }}</div>
+      <div class="kpi-label">Aujourd'hui</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-lg">
+    <div class="kpi-card purple">
+      <div class="kpi-icon purple"><i class="bi bi-calendar-minus"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j1 }}</div>
+      <div class="kpi-label">Hier</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3 col-lg">
+    <div class="kpi-card orange">
+      <div class="kpi-icon orange"><i class="bi bi-calendar-week"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j7 }}</div>
+      <div class="kpi-label">7 derniers jours</div>
+    </div>
   </div>
 </div>
 
-<!-- ── FILTRES ──────────────────────────────────────────── -->
+<!-- ══════════════════ 2. FILTRES ══════════════════ -->
 <form method="get" class="filter-bar d-flex flex-wrap gap-3 align-items-end">
   <div>
     <label>Équipe</label>
@@ -81,70 +130,31 @@
   </a>
 </form>
 
-<!-- ── KPIs ─────────────────────────────────────────────── -->
+<!-- ══════════════════ 3. GRAPHIQUES (barres verticales + valeurs) ══════════════════ -->
 <div class="row g-3 mb-4">
-  <div class="col-6 col-md-3">
-    <div class="kpi-card">
-      <div class="kpi-icon blue"><i class="bi bi-calendar-range"></i></div>
-      <div class="kpi-value">{{ kpis.duree_jours }}</div>
-      <div class="kpi-label">Jours de pose</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-3">
-    <div class="kpi-card yellow">
-      <div class="kpi-icon yellow"><i class="bi bi-qr-code"></i></div>
-      <div class="kpi-value">{{ kpis.total }}</div>
-      <div class="kpi-label">QR posés</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-2">
-    <div class="kpi-card teal">
-      <div class="kpi-icon teal"><i class="bi bi-clock-history"></i></div>
-      <div class="kpi-value">{{ kpis.nb_j0 }}</div>
-      <div class="kpi-label">Aujourd'hui</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-2">
-    <div class="kpi-card purple">
-      <div class="kpi-icon purple"><i class="bi bi-calendar-minus"></i></div>
-      <div class="kpi-value">{{ kpis.nb_j1 }}</div>
-      <div class="kpi-label">Hier</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-2">
-    <div class="kpi-card orange">
-      <div class="kpi-icon orange"><i class="bi bi-calendar-week"></i></div>
-      <div class="kpi-value">{{ kpis.nb_j7 }}</div>
-      <div class="kpi-label">7 derniers jours</div>
-    </div>
-  </div>
-</div>
-
-<!-- ── GRAPHIQUES ───────────────────────────────────────── -->
-<div class="row g-3 mb-4">
-  <div class="col-lg-6 col-xl-3">
+  <div class="col-md-6">
     <div class="chart-card"><div class="chart-title">Par équipe</div>
-      <canvas id="chartEquipe" height="220"></canvas>
+      <canvas id="chartEquipe" height="260"></canvas>
     </div>
   </div>
-  <div class="col-lg-6 col-xl-3">
+  <div class="col-md-6">
     <div class="chart-card"><div class="chart-title">Par profil</div>
-      <canvas id="chartProfil" height="220"></canvas>
+      <canvas id="chartProfil" height="260"></canvas>
     </div>
   </div>
-  <div class="col-lg-6 col-xl-3">
-    <div class="chart-card"><div class="chart-title">Par type</div>
-      <canvas id="chartType" height="220"></canvas>
+  <div class="col-md-6">
+    <div class="chart-card"><div class="chart-title">Par type de structure</div>
+      <canvas id="chartType" height="260"></canvas>
     </div>
   </div>
-  <div class="col-lg-6 col-xl-3">
+  <div class="col-md-6">
     <div class="chart-card"><div class="chart-title">Par région</div>
-      <canvas id="chartRegion" height="220"></canvas>
+      <canvas id="chartRegion" height="260"></canvas>
     </div>
   </div>
 </div>
 
-<!-- ── TABLE ────────────────────────────────────────────── -->
+<!-- ══════════════════ 4. TABLE ══════════════════ -->
 <div class="table-card">
   <div class="table-header">
     <div class="table-title">Liste des poses QR</div>
@@ -169,6 +179,24 @@
           <th>Photo QR</th>
         </tr>
       </thead>
+      <tfoot>
+        <tr>
+          <th>Date remontée</th>
+          <th>Numéro marchand</th>
+          <th>Équipe</th>
+          <th>Numéro opener</th>
+          <th>Nom structure</th>
+          <th>Type structure</th>
+          <th>Profil</th>
+          <th>CNI / Passeport</th>
+          <th>Région</th>
+          <th>Département</th>
+          <th>Adresse</th>
+          <th>Date pose QR</th>
+          <th>Distance (m)</th>
+          <th>Photo QR</th>
+        </tr>
+      </tfoot>
     </table>
   </div>
 </div>
@@ -176,7 +204,10 @@
 
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
 <script>
+Chart.register(ChartDataLabels);
+
 const ROWS = {{ rows_json|safe }};
 const PALETTE = ['#1B1464','#FFC000','#3D2B8E','#2D2391','#00cfe8','#28c76f','#ff9f43','#ea5455','#9c27b0','#795548'];
 
@@ -192,7 +223,11 @@ function dateFr(iso) {
 }
 
 $(function() {
-  $('#dataTableOpener').DataTable({
+  $('#dataTableOpener tfoot th').each(function () {
+    $(this).html(`<input type="text" placeholder="Filtrer…"/>`);
+  });
+
+  const table = $('#dataTableOpener').DataTable({
     data: ROWS,
     deferRender: true,
     pageLength: 25,
@@ -204,7 +239,7 @@ $(function() {
       {extend:'csvHtml5',   text:'<i class="bi bi-filetype-csv"></i> CSV',
        exportOptions:{columns:':visible:not(.no-export)'}},
     ],
-    language: {url:'//cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json'},
+    language: {url: "{% static 'dashboard/i18n/fr-FR.json' %}"},
     order: [[0,'desc']],
     columns: [
       {data:'date_remontee_marchand', render:(d)=>dateFr(d)},
@@ -223,18 +258,48 @@ $(function() {
       {data:'photo_qr_url', render:(u)=>imgCell(u), className:'no-export'},
     ],
   });
+
+  table.columns().every(function () {
+    const that = this;
+    $('input', this.footer()).on('keyup change clear', function () {
+      if (that.search() !== this.value) that.search(this.value).draw();
+    });
+  });
 });
 
-function pie(id, labels, values) {
-  new Chart(document.getElementById(id), {
-    type: 'doughnut',
-    data: {labels, datasets:[{data:values, backgroundColor:PALETTE}]},
-    options: {responsive:true, plugins:{legend:{position:'bottom', labels:{font:{size:10}}}}}
+function barChart(id, labels, values, color) {
+  const canvas = document.getElementById(id);
+  if (!canvas) return;
+  new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{ data: values, backgroundColor: color || PALETTE, borderRadius: 4 }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 20 } },
+      plugins: {
+        legend: { display: false },
+        datalabels: {
+          anchor: 'end', align: 'top',
+          color: '#1B1464',
+          font: { weight: '700', size: 10 },
+          formatter: (v) => v,
+        },
+      },
+      scales: {
+        x: { ticks: { font: { size: 10 }, autoSkip: false, maxRotation: 45, minRotation: 30 } },
+        y: { beginAtZero: true, ticks: { font: { size: 10 } } },
+      },
+    },
   });
 }
-pie('chartEquipe', {{ equipes_labels_j|safe }}, {{ equipes_values_j|safe }});
-pie('chartProfil', {{ profils_labels_j|safe }}, {{ profils_values_j|safe }});
-pie('chartType',   {{ types_labels_j|safe }},   {{ types_values_j|safe }});
-pie('chartRegion', {{ regions_labels_j|safe }}, {{ regions_values_j|safe }});
+
+barChart('chartEquipe', {{ equipes_labels_j|safe }}, {{ equipes_values_j|safe }}, '#1B1464');
+barChart('chartProfil', {{ profils_labels_j|safe }}, {{ profils_values_j|safe }}, '#FFC000');
+barChart('chartType',   {{ types_labels_j|safe }},   {{ types_values_j|safe }},   '#3D2B8E');
+barChart('chartRegion', {{ regions_labels_j|safe }}, {{ regions_values_j|safe }}, '#00cfe8');
 </script>
 {% endblock %}

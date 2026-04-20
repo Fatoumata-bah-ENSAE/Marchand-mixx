@@ -305,11 +305,11 @@
     <div class="nav-section">Formulaires</div>
     <a href="{% url 'dashboard_marchand' %}" class="sidebar-link
        {% if request.resolver_match.url_name == 'dashboard_marchand' %}active{% endif %}">
-      <i class="bi bi-shop"></i> Marchands
+      <i class="bi bi-shop"></i> Création
     </a>
     <a href="{% url 'dashboard_opener' %}" class="sidebar-link
        {% if request.resolver_match.url_name == 'dashboard_opener' %}active{% endif %}">
-      <i class="bi bi-person-badge"></i> Suivi Opener
+      <i class="bi bi-person-badge"></i> Pose QR
     </a>
     <a href="{% url 'qr_creation' %}" class="sidebar-link
        {% if request.resolver_match.url_name == 'qr_creation' %}active{% endif %}">

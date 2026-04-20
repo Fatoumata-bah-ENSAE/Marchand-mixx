@@ -282,8 +282,9 @@ def dashboard_opener(request):
             'redirect_url':  request.path,
         })
 
+    # Le cache contient déjà les rows dédoublonnées (dernière visite par
+    # num_marchand_pull) — dedup appliquée dans kobo_opener_service._do_fetch.
     rows = normalize_openers(fetch_openers())
-    rows = deduplicate_last(rows)
 
     opts_equipe = _distinct_sorted(rows, 'equipe')
     opts_profil = _distinct_sorted(rows, 'profil_marchand')

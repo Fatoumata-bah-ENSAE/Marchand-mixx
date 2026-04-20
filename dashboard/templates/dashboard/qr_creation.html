@@ -2,7 +2,7 @@
 {% load static %}
 
 {% block title %}Création QR — Mixx{% endblock %}
-{% block page_title %}Création QR Marchand{% endblock %}
+{% block page_title %}Création QR{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -22,11 +22,6 @@
     color:#666; text-transform:uppercase;
     letter-spacing:.03em; margin-bottom:3px; display:block;
   }
-  .thumb {
-    width:42px; height:42px; object-fit:cover;
-    border-radius:6px; cursor:pointer; border:1px solid #dde;
-  }
-  .thumb:hover { border-color:var(--yas-yellow); }
   .statut-select {
     border:1px solid #dde; border-radius:6px;
     padding:3px 8px; font-size:.8rem; font-family:'Poppins',sans-serif;
@@ -46,15 +41,19 @@
     border:1px solid #dde; border-radius:6px;
     padding:3px 8px; font-size:.85rem;
   }
+  tfoot input {
+    width: 100%; padding: 3px 6px; font-size: .75rem;
+    border: 1px solid #dde; border-radius: 4px;
+    font-family: 'Poppins', sans-serif;
+  }
+  tfoot th { background: #f5f6fb !important; color: var(--mixx-blue); font-weight:600; }
+  .chart-card canvas { max-height: 280px !important; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="page-header d-flex align-items-start justify-content-between flex-wrap gap-2">
-  <div>
-    <h1><i class="bi bi-qr-code me-2" style="color:var(--yas-yellow);"></i>Création QR</h1>
-    <p>Gestion des QR codes à générer et suivi des impressions physiques</p>
-  </div>
+<div class="page-header">
+  <h1><i class="bi bi-qr-code me-2" style="color:var(--yas-yellow);"></i>Création QR</h1>
 </div>
 
 <!-- ── ONGLETS ──────────────────────────────────────────── -->
@@ -71,7 +70,46 @@
   <!-- ══════════════════ SOUS-ONGLET A ══════════════════ -->
   <div class="tab-pane fade show active" id="tab-gestion">
 
-    <!-- Filtres -->
+    <!-- 1. KPIs -->
+    <!--
+      Calcul :
+      - valides : marchands traitement='valide'
+      - generes : marchands dont statut_qr='généré'
+      - erreurs : marchands dont statut_qr='Aucun QR associé'
+      - ratio   : round(100 * generes / valides, 1)
+    -->
+    <div class="row g-3 mb-3">
+      <div class="col-6 col-md-3">
+        <div class="kpi-card green">
+          <div class="kpi-icon green"><i class="bi bi-check-circle-fill"></i></div>
+          <div class="kpi-value">{{ kpis.valides }}</div>
+          <div class="kpi-label">Marchands validés</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card yellow">
+          <div class="kpi-icon yellow"><i class="bi bi-qr-code-scan"></i></div>
+          <div class="kpi-value">{{ kpis.generes }}</div>
+          <div class="kpi-label">QR générés</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card red">
+          <div class="kpi-icon red"><i class="bi bi-exclamation-triangle-fill"></i></div>
+          <div class="kpi-value">{{ kpis.erreurs }}</div>
+          <div class="kpi-label">Aucun QR associé</div>
+        </div>
+      </div>
+      <div class="col-6 col-md-3">
+        <div class="kpi-card">
+          <div class="kpi-icon blue"><i class="bi bi-percent"></i></div>
+          <div class="kpi-value">{{ kpis.ratio }}%</div>
+          <div class="kpi-label">Taux QR générés</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. Filtres -->
     <form method="get" class="filter-bar d-flex flex-wrap gap-3 align-items-end">
       <div>
         <label>Profil</label>
@@ -105,58 +143,26 @@
       </a>
     </form>
 
-    <!-- KPIs -->
+    <!-- 3. Graphiques (barres verticales + valeurs) -->
     <div class="row g-3 mb-4">
-      <div class="col-6 col-md-3">
-        <div class="kpi-card green">
-          <div class="kpi-icon green"><i class="bi bi-check-circle-fill"></i></div>
-          <div class="kpi-value">{{ kpis.valides }}</div>
-          <div class="kpi-label">Marchands validés</div>
-        </div>
-      </div>
-      <div class="col-6 col-md-3">
-        <div class="kpi-card yellow">
-          <div class="kpi-icon yellow"><i class="bi bi-qr-code-scan"></i></div>
-          <div class="kpi-value">{{ kpis.generes }}</div>
-          <div class="kpi-label">QR générés</div>
-        </div>
-      </div>
-      <div class="col-6 col-md-3">
-        <div class="kpi-card red">
-          <div class="kpi-icon red"><i class="bi bi-exclamation-triangle-fill"></i></div>
-          <div class="kpi-value">{{ kpis.erreurs }}</div>
-          <div class="kpi-label">Aucun QR associé</div>
-        </div>
-      </div>
-      <div class="col-6 col-md-3">
-        <div class="kpi-card">
-          <div class="kpi-icon blue"><i class="bi bi-percent"></i></div>
-          <div class="kpi-value">{{ kpis.ratio }}%</div>
-          <div class="kpi-label">Taux QR générés</div>
-        </div>
-      </div>
-    </div>
-
-    <!-- Graphs -->
-    <div class="row g-3 mb-4">
-      <div class="col-lg-4">
+      <div class="col-md-6">
         <div class="chart-card"><div class="chart-title">QR générés par profil</div>
-          <canvas id="chartGenProfil" height="220"></canvas>
+          <canvas id="chartGenProfil" height="260"></canvas>
         </div>
       </div>
-      <div class="col-lg-4">
+      <div class="col-md-6">
         <div class="chart-card"><div class="chart-title">QR générés par type</div>
-          <canvas id="chartGenType" height="220"></canvas>
+          <canvas id="chartGenType" height="260"></canvas>
         </div>
       </div>
-      <div class="col-lg-4">
+      <div class="col-md-6">
         <div class="chart-card"><div class="chart-title">QR générés par région</div>
-          <canvas id="chartGenRegion" height="220"></canvas>
+          <canvas id="chartGenRegion" height="260"></canvas>
         </div>
       </div>
     </div>
 
-    <!-- Table -->
+    <!-- 4. Table -->
     <div class="table-card">
       <div class="table-header">
         <div class="table-title">Marchands validés — Statut QR</div>
@@ -179,6 +185,22 @@
               <th>Statut QR</th>
             </tr>
           </thead>
+          <tfoot>
+            <tr>
+              <th>Date</th>
+              <th>Numéro marchand</th>
+              <th>Nom structure</th>
+              <th>Type</th>
+              <th>Profil</th>
+              <th>Région</th>
+              <th>Département</th>
+              <th>Adresse</th>
+              <th>NINEA</th>
+              <th>RCCM</th>
+              <th>Contact gérant</th>
+              <th>Statut QR</th>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>
@@ -186,6 +208,7 @@
 
   <!-- ══════════════════ SOUS-ONGLET B ══════════════════ -->
   <div class="tab-pane fade" id="tab-impressions">
+    <!-- 1. KPIs + formulaire ajout -->
     <div class="row g-3 mb-4">
       <div class="col-md-4">
         <div class="kpi-card yellow">
@@ -213,6 +236,7 @@
       </div>
     </div>
 
+    <!-- 2. Table historique impressions -->
     <div class="table-card">
       <div class="table-header">
         <div class="table-title">Historique des impressions</div>
@@ -226,6 +250,13 @@
               <th style="width:120px;">Actions</th>
             </tr>
           </thead>
+          <tfoot>
+            <tr>
+              <th>Date</th>
+              <th>Nombre</th>
+              <th>—</th>
+            </tr>
+          </tfoot>
         </table>
       </div>
     </div>
@@ -235,7 +266,10 @@
 
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
 <script>
+Chart.register(ChartDataLabels);
+
 const ROWS        = {{ rows_json|safe }};
 const IMPRESSIONS = {{ impressions_json|safe }};
 const CSRF        = '{{ csrf_token }}';
@@ -254,7 +288,6 @@ function dateFr(iso) {
   return `${d}/${m}/${y}`;
 }
 
-// ── Sous-onglet A : DataTable + statut_qr éditable
 function statutSelect(row) {
   const v = row.statut_qr || '';
   return `<select class="statut-select" data-num="${row.num_marchand_pull}">
@@ -265,7 +298,16 @@ function statutSelect(row) {
 }
 
 $(function() {
-  $('#dataTableQR').DataTable({
+  // ── DataTable QR ─────────────────────────────────────
+  $('#dataTableQR tfoot th').each(function () {
+    if ($(this).text() !== '—') {
+      $(this).html(`<input type="text" placeholder="Filtrer…"/>`);
+    } else {
+      $(this).html('');
+    }
+  });
+
+  const dtQR = $('#dataTableQR').DataTable({
     data: ROWS,
     deferRender: true,
     pageLength: 25,
@@ -277,7 +319,7 @@ $(function() {
       {extend:'csvHtml5',   text:'<i class="bi bi-filetype-csv"></i> CSV',
        exportOptions:{columns:':visible:not(.no-export)'}},
     ],
-    language: {url:'//cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json'},
+    language: {url: "{% static 'dashboard/i18n/fr-FR.json' %}"},
     order: [[0,'desc']],
     columns: [
       {data:'date_remontee_marchand', render:(d)=>dateFr(d)},
@@ -295,6 +337,13 @@ $(function() {
     ],
   });
 
+  dtQR.columns().every(function () {
+    const that = this;
+    $('input', this.footer()).on('keyup change clear', function () {
+      if (that.search() !== this.value) that.search(this.value).draw();
+    });
+  });
+
   $('#dataTableQR tbody').on('change', '.statut-select', function() {
     const $sel = $(this);
     const num  = $sel.data('num');
@@ -306,7 +355,15 @@ $(function() {
       });
   });
 
-  // ── Sous-onglet B : Impressions
+  // ── Sous-onglet B : Impressions ──────────────────────
+  $('#dataTableImp tfoot th').each(function (idx) {
+    if (idx < 2) {
+      $(this).html(`<input type="text" placeholder="Filtrer…"/>`);
+    } else {
+      $(this).html('');
+    }
+  });
+
   const dtImp = $('#dataTableImp').DataTable({
     data: IMPRESSIONS,
     pageLength: 25,
@@ -318,7 +375,7 @@ $(function() {
       {extend:'csvHtml5',   text:'<i class="bi bi-filetype-csv"></i> CSV',
        exportOptions:{columns:':visible:not(.no-export)'}},
     ],
-    language: {url:'//cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json'},
+    language: {url: "{% static 'dashboard/i18n/fr-FR.json' %}"},
     order: [[0,'desc']],
     columns: [
       {data:'date', render:(d)=>dateFr(d)},
@@ -328,7 +385,13 @@ $(function() {
     ],
   });
 
-  // Ajout impression
+  dtImp.columns().every(function () {
+    const that = this;
+    $('input', this.footer()).on('keyup change clear', function () {
+      if (that.search() !== this.value) that.search(this.value).draw();
+    });
+  });
+
   $('#formImpression').on('submit', function(e) {
     e.preventDefault();
     const d = $('#impDate').val();
@@ -343,7 +406,6 @@ $(function() {
       });
   });
 
-  // Suppression impression
   $('#dataTableImp tbody').on('click', '.btn-imp-del', function() {
     if (!confirm('Supprimer cette ligne ?')) return;
     const $btn = $(this);
@@ -359,16 +421,39 @@ $(function() {
   });
 });
 
-// ── Graphiques
-function pie(id, labels, values) {
-  new Chart(document.getElementById(id), {
-    type: 'doughnut',
-    data: {labels, datasets:[{data:values, backgroundColor:PALETTE}]},
-    options: {responsive:true, plugins:{legend:{position:'bottom', labels:{font:{size:10}}}}}
+// ══════════════════ GRAPHIQUES (barres verticales + valeurs) ══════════════════
+function barChart(id, labels, values, color) {
+  const canvas = document.getElementById(id);
+  if (!canvas) return;
+  new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{ data: values, backgroundColor: color || PALETTE, borderRadius: 4 }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 20 } },
+      plugins: {
+        legend: { display: false },
+        datalabels: {
+          anchor: 'end', align: 'top',
+          color: '#1B1464',
+          font: { weight: '700', size: 10 },
+          formatter: (v) => v,
+        },
+      },
+      scales: {
+        x: { ticks: { font: { size: 10 }, autoSkip: false, maxRotation: 45, minRotation: 30 } },
+        y: { beginAtZero: true, ticks: { font: { size: 10 } } },
+      },
+    },
   });
 }
-pie('chartGenProfil', {{ gen_profil_labels_j|safe }}, {{ gen_profil_values_j|safe }});
-pie('chartGenType',   {{ gen_type_labels_j|safe }},   {{ gen_type_values_j|safe }});
-pie('chartGenRegion', {{ gen_region_labels_j|safe }}, {{ gen_region_values_j|safe }});
+
+barChart('chartGenProfil', {{ gen_profil_labels_j|safe }}, {{ gen_profil_values_j|safe }}, '#1B1464');
+barChart('chartGenType',   {{ gen_type_labels_j|safe }},   {{ gen_type_values_j|safe }},   '#FFC000');
+barChart('chartGenRegion', {{ gen_region_labels_j|safe }}, {{ gen_region_values_j|safe }}, '#3D2B8E');
 </script>
 {% endblock %}

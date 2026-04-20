@@ -1,8 +1,9 @@
 {% extends "dashboard/base.html" %}
 {% load static %}
+{% block extra_head %}<link rel="prefetch" href="{% static 'dashboard/i18n/fr-FR.json' %}">{% endblock %}
 
-{% block title %}Dashboard Marchands — Mixx{% endblock %}
-{% block page_title %}Dashboard Marchands{% endblock %}
+{% block title %}Création — Mixx{% endblock %}
+{% block page_title %}Création{% endblock %}
 
 {% block extra_css %}
 <style>
@@ -28,9 +29,6 @@
     border: 1px solid #dde;
   }
   .thumb:hover { border-color: var(--yas-yellow); }
-  .badge-trt-valide   { background:#d1fae5; color:#065f46; }
-  .badge-trt-rejete   { background:#fee2e2; color:#991b1b; }
-  .badge-trt-attente  { background:#fef3c7; color:#92400e; }
   .trt-select {
     border: 1px solid #dde; border-radius: 6px;
     padding: 3px 8px; font-size: .8rem; font-family: 'Poppins',sans-serif;
@@ -43,21 +41,93 @@
   }
   .dt-save-ok   { background: #d1fae5 !important; transition: background .6s; }
   .dt-save-ko   { background: #fee2e2 !important; transition: background .6s; }
+  tfoot input {
+    width: 100%; padding: 3px 6px; font-size: .75rem;
+    border: 1px solid #dde; border-radius: 4px;
+    font-family: 'Poppins', sans-serif;
+  }
+  tfoot th { background: #f5f6fb !important; color: var(--mixx-blue); font-weight:600; }
+  .chart-card canvas { max-height: 280px !important; }
 </style>
 {% endblock %}
 
 {% block content %}
-<div class="page-header d-flex align-items-start justify-content-between flex-wrap gap-2">
-  <div>
-    <h1><i class="bi bi-shop me-2" style="color:var(--yas-yellow);"></i>Dashboard Marchands</h1>
-    <p>Formulaire 1 — Enregistrements collectés via KoboToolbox</p>
-  </div>
-  <a href="{% url 'carto_marchand' %}" class="btn-export" style="background:var(--mixx-purple);">
-    <i class="bi bi-pin-map-fill"></i> Voir la carte
-  </a>
+<div class="page-header">
+  <h1><i class="bi bi-shop me-2" style="color:var(--yas-yellow);"></i>Création</h1>
 </div>
 
-<!-- ── FILTRES ──────────────────────────────────────────── -->
+<!-- ══════════════════ 1. KPIs (2 rangées de 4) ══════════════════ -->
+<!--
+  Calcul des KPIs (documenté pour vérification) :
+  - duree_jours  : (today - min(date_remontee_marchand)) + 1  → jours calendaires couverts
+  - total        : len(filtered)  → nombre de dossiers uniques après dedup_first
+  - nb_j0/j1/j7  : count(date_remontee_marchand == today | today-1 | today-7)
+  - valides      : count(TraitementQR.traitement == 'valide')
+  - rejetes      : count(TraitementQR.traitement == 'rejete')
+  - non_traites  : total - valides - rejetes
+-->
+<div class="row g-3 mb-3">
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <div class="kpi-icon blue"><i class="bi bi-calendar-range"></i></div>
+      <div class="kpi-value">{{ kpis.duree_jours }}</div>
+      <div class="kpi-label">Jours de collecte</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card yellow">
+      <div class="kpi-icon yellow"><i class="bi bi-shop"></i></div>
+      <div class="kpi-value">{{ kpis.total }}</div>
+      <div class="kpi-label">Total marchands</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card teal">
+      <div class="kpi-icon teal"><i class="bi bi-clock-history"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j0 }}</div>
+      <div class="kpi-label">Aujourd'hui</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card purple">
+      <div class="kpi-icon purple"><i class="bi bi-calendar-minus"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j1 }}</div>
+      <div class="kpi-label">Hier</div>
+    </div>
+  </div>
+</div>
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3">
+    <div class="kpi-card orange">
+      <div class="kpi-icon orange"><i class="bi bi-calendar-week"></i></div>
+      <div class="kpi-value">{{ kpis.nb_j7 }}</div>
+      <div class="kpi-label">7 derniers jours</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card green">
+      <div class="kpi-icon green"><i class="bi bi-check-circle-fill"></i></div>
+      <div class="kpi-value">{{ kpis.valides }}</div>
+      <div class="kpi-label">Validés</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card red">
+      <div class="kpi-icon red"><i class="bi bi-x-circle-fill"></i></div>
+      <div class="kpi-value">{{ kpis.rejetes }}</div>
+      <div class="kpi-label">Rejetés</div>
+    </div>
+  </div>
+  <div class="col-6 col-md-3">
+    <div class="kpi-card">
+      <div class="kpi-icon blue"><i class="bi bi-hourglass-split"></i></div>
+      <div class="kpi-value">{{ kpis.non_traites }}</div>
+      <div class="kpi-label">En attente</div>
+    </div>
+  </div>
+</div>
+
+<!-- ══════════════════ 2. FILTRES ══════════════════ -->
 <form method="get" class="filter-bar d-flex flex-wrap gap-3 align-items-end">
   <div>
     <label>Équipe</label>
@@ -100,86 +170,26 @@
   </a>
 </form>
 
-<!-- ── KPI Cards ────────────────────────────────────────── -->
+<!-- ══════════════════ 3. GRAPHIQUES (tous en barres verticales) ══════════════════ -->
 <div class="row g-3 mb-4">
-  <div class="col-6 col-md-4 col-lg">
-    <div class="kpi-card">
-      <div class="kpi-icon blue"><i class="bi bi-calendar-range"></i></div>
-      <div class="kpi-value">{{ kpis.duree_jours }}</div>
-      <div class="kpi-label">Jours de collecte</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-4 col-lg">
-    <div class="kpi-card yellow">
-      <div class="kpi-icon yellow"><i class="bi bi-shop"></i></div>
-      <div class="kpi-value">{{ kpis.total }}</div>
-      <div class="kpi-label">Total marchands</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-4 col-lg">
-    <div class="kpi-card teal">
-      <div class="kpi-icon teal"><i class="bi bi-clock-history"></i></div>
-      <div class="kpi-value">{{ kpis.nb_j0 }}</div>
-      <div class="kpi-label">Aujourd'hui</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-4 col-lg">
-    <div class="kpi-card purple">
-      <div class="kpi-icon purple"><i class="bi bi-calendar-minus"></i></div>
-      <div class="kpi-value">{{ kpis.nb_j1 }}</div>
-      <div class="kpi-label">Hier</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-4 col-lg">
-    <div class="kpi-card orange">
-      <div class="kpi-icon orange"><i class="bi bi-calendar-week"></i></div>
-      <div class="kpi-value">{{ kpis.nb_j7 }}</div>
-      <div class="kpi-label">7 derniers jours</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-4 col-lg">
-    <div class="kpi-card green">
-      <div class="kpi-icon green"><i class="bi bi-check-circle-fill"></i></div>
-      <div class="kpi-value">{{ kpis.valides }}</div>
-      <div class="kpi-label">Validés</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-4 col-lg">
-    <div class="kpi-card red">
-      <div class="kpi-icon red"><i class="bi bi-x-circle-fill"></i></div>
-      <div class="kpi-value">{{ kpis.rejetes }}</div>
-      <div class="kpi-label">Rejetés</div>
-    </div>
-  </div>
-  <div class="col-6 col-md-4 col-lg">
-    <div class="kpi-card">
-      <div class="kpi-icon blue"><i class="bi bi-hourglass-split"></i></div>
-      <div class="kpi-value">{{ kpis.non_traites }}</div>
-      <div class="kpi-label">En attente</div>
-    </div>
-  </div>
-</div>
-
-<!-- ── GRAPHIQUES ───────────────────────────────────────── -->
-<div class="row g-3 mb-4">
-  <div class="col-lg-6 col-xl-3">
+  <div class="col-md-6">
     <div class="chart-card"><div class="chart-title">Répartition par profil</div>
-      <canvas id="chartProfil" height="220"></canvas>
+      <canvas id="chartProfil" height="260"></canvas>
     </div>
   </div>
-  <div class="col-lg-6 col-xl-3">
+  <div class="col-md-6">
     <div class="chart-card"><div class="chart-title">Par type de structure</div>
-      <canvas id="chartType" height="220"></canvas>
+      <canvas id="chartType" height="260"></canvas>
     </div>
   </div>
-  <div class="col-lg-6 col-xl-3">
+  <div class="col-md-6">
     <div class="chart-card"><div class="chart-title">Par équipe</div>
-      <canvas id="chartEquipe" height="220"></canvas>
+      <canvas id="chartEquipe" height="260"></canvas>
     </div>
   </div>
-  <div class="col-lg-6 col-xl-3">
+  <div class="col-md-6">
     <div class="chart-card"><div class="chart-title">Par région</div>
-      <canvas id="chartRegion" height="220"></canvas>
+      <canvas id="chartRegion" height="260"></canvas>
     </div>
   </div>
 </div>
@@ -187,13 +197,13 @@
 <div class="row g-3 mb-4">
   <div class="col-12">
     <div class="chart-card">
-      <div class="chart-title">Validés / Rejetés par profil</div>
-      <canvas id="chartStack" height="80"></canvas>
+      <div class="chart-title">Validés / Rejetés par profil (barres groupées)</div>
+      <canvas id="chartGrouped" height="100"></canvas>
     </div>
   </div>
 </div>
 
-<!-- ── TABLE ────────────────────────────────────────────── -->
+<!-- ══════════════════ 4. TABLE ══════════════════ -->
 <div class="table-card">
   <div class="table-header">
     <div class="table-title">Liste complète des marchands</div>
@@ -231,6 +241,37 @@
           <th>Raison rejet</th>
         </tr>
       </thead>
+      <tfoot>
+        <tr>
+          <th>Date</th>
+          <th>Numéro marchand</th>
+          <th>Équipe</th>
+          <th>N° Agent</th>
+          <th>Agent</th>
+          <th>Nom structure</th>
+          <th>Type</th>
+          <th>Profil</th>
+          <th>Contrat</th>
+          <th>Recto CNI</th>
+          <th>Verso CNI</th>
+          <th>NINEA</th>
+          <th>RCCM</th>
+          <th>Justif. adresse</th>
+          <th>Contact gérant</th>
+          <th>Email gérant</th>
+          <th>Région</th>
+          <th>Département</th>
+          <th>Adresse</th>
+          <th>Photo établ.</th>
+          <th>Nom/Prénom CNI</th>
+          <th>CNI/Passeport</th>
+          <th>Pièces</th>
+          <th>NINEA #</th>
+          <th>RCCM #</th>
+          <th>Traitement</th>
+          <th>Raison rejet</th>
+        </tr>
+      </tfoot>
     </table>
   </div>
 </div>
@@ -238,13 +279,13 @@
 
 {% block extra_js %}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0/dist/chartjs-plugin-datalabels.min.js"></script>
 <script>
-const ROWS   = {{ rows_json|safe }};
-const BLUE   = '#1B1464';
-const YELL   = '#FFC000';
-const CSRF   = '{{ csrf_token }}';
+Chart.register(ChartDataLabels);
 
-// ── CSRF helper
+const ROWS = {{ rows_json|safe }};
+const CSRF = '{{ csrf_token }}';
+
 function postJSON(url, payload) {
   return fetch(url, {
     method: 'POST',
@@ -254,13 +295,19 @@ function postJSON(url, payload) {
   }).then(r => r.json().then(d => ({ok: r.ok, data: d})));
 }
 
-// ── Images
 function imgCell(url) {
   if (!url) return '<span class="text-muted">—</span>';
   const proxy = '/api/kobo-image/?url=' + encodeURIComponent(url);
   return `<a href="${proxy}" target="_blank"><img src="${proxy}" class="thumb" loading="lazy"/></a>`;
 }
 
+/*
+  La date affichée "Date" provient du champ `date_remontee_marchand` normalisé
+  côté serveur dans kobo_marchand_service._normalize_one :
+    date_iso = (sub.start[:10]) OR (sub.end[:10]) OR (sub._submission_time[:10])
+  On privilégie `start` (début de collecte, horodatage Kobo), sinon `end`,
+  sinon la date de soumission. Format ISO stocké, rendu JJ/MM/AAAA côté client.
+*/
 function dateFr(iso) {
   if (!iso || iso.length < 10) return '';
   const [y,m,d] = iso.substring(0,10).split('-');
@@ -281,8 +328,12 @@ function raisonInput(row) {
   return `<input type="text" class="raison-input" data-num="${row.num_marchand_pull}" value="${v}" ${disabled}/>`;
 }
 
-// ── DataTable
 $(function() {
+  // Filtres par colonne dans <tfoot>
+  $('#dataTableMarchand tfoot th').each(function () {
+    $(this).html(`<input type="text" placeholder="Filtrer…"/>`);
+  });
+
   const table = $('#dataTableMarchand').DataTable({
     data: ROWS,
     deferRender: true,
@@ -295,7 +346,7 @@ $(function() {
       {extend: 'csvHtml5',   text: '<i class="bi bi-filetype-csv"></i> CSV',
        exportOptions: {columns: ':visible:not(.no-export)'}},
     ],
-    language: {url:'//cdn.datatables.net/plug-ins/1.13.8/i18n/fr-FR.json'},
+    language: {url: "{% static 'dashboard/i18n/fr-FR.json' %}"},
     order: [[0,'desc']],
     columns: [
       {data:'date_remontee_marchand', render:(d)=>dateFr(d)},
@@ -328,6 +379,14 @@ $(function() {
     ],
   });
 
+  // Filtre individuel par colonne
+  table.columns().every(function () {
+    const that = this;
+    $('input', this.footer()).on('keyup change clear', function () {
+      if (that.search() !== this.value) that.search(this.value).draw();
+    });
+  });
+
   // Enregistrement AJAX traitement
   $('#dataTableMarchand tbody').on('change', '.trt-select', function() {
     const $sel = $(this);
@@ -335,10 +394,9 @@ $(function() {
     const val  = $sel.val();
     const $row = $sel.closest('tr');
     postJSON(`/marchands/traitement/${encodeURIComponent(num)}/`, {traitement: val})
-      .then(({ok,data}) => {
+      .then(({ok}) => {
         $sel.parent().addClass(ok ? 'dt-save-ok':'dt-save-ko');
         setTimeout(()=>$sel.parent().removeClass('dt-save-ok dt-save-ko'), 900);
-        // Activer/désactiver le champ raison
         const $raison = $row.find('.raison-input');
         if (val === 'rejete') $raison.prop('disabled', false);
         else { $raison.val('').prop('disabled', true); }
@@ -357,34 +415,75 @@ $(function() {
   });
 });
 
-// ── Graphiques
+// ══════════════════ GRAPHIQUES (barres verticales + valeurs) ══════════════════
 const PALETTE = ['#1B1464','#FFC000','#3D2B8E','#2D2391','#00cfe8','#28c76f','#ff9f43','#ea5455','#9c27b0','#795548'];
 
-function pie(id, labels, values) {
-  new Chart(document.getElementById(id), {
-    type: 'doughnut',
-    data: {labels, datasets:[{data:values, backgroundColor:PALETTE}]},
-    options: {responsive:true, plugins:{legend:{position:'bottom', labels:{font:{size:10}}}}}
+function barChart(id, labels, values, color) {
+  const canvas = document.getElementById(id);
+  if (!canvas) return;
+  new Chart(canvas, {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [{
+        data: values,
+        backgroundColor: color || PALETTE,
+        borderRadius: 4,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      layout: { padding: { top: 20 } },
+      plugins: {
+        legend: { display: false },
+        datalabels: {
+          anchor: 'end', align: 'top',
+          color: '#1B1464',
+          font: { weight: '700', size: 10 },
+          formatter: (v) => v,
+        },
+      },
+      scales: {
+        x: { ticks: { font: { size: 10 }, autoSkip: false, maxRotation: 45, minRotation: 30 } },
+        y: { beginAtZero: true, ticks: { font: { size: 10 } } },
+      },
+    },
   });
 }
-pie('chartProfil', {{ profils_labels_j|safe }}, {{ profils_values_j|safe }});
-pie('chartType',   {{ types_labels_j|safe }},   {{ types_values_j|safe }});
-pie('chartEquipe', {{ equipes_labels_j|safe }}, {{ equipes_values_j|safe }});
-pie('chartRegion', {{ regions_labels_j|safe }}, {{ regions_values_j|safe }});
 
-new Chart(document.getElementById('chartStack'), {
+barChart('chartProfil', {{ profils_labels_j|safe }}, {{ profils_values_j|safe }}, '#1B1464');
+barChart('chartType',   {{ types_labels_j|safe }},   {{ types_values_j|safe }},   '#FFC000');
+barChart('chartEquipe', {{ equipes_labels_j|safe }}, {{ equipes_values_j|safe }}, '#3D2B8E');
+barChart('chartRegion', {{ regions_labels_j|safe }}, {{ regions_values_j|safe }}, '#00cfe8');
+
+// Barres groupées (non empilées) : Validés vs Rejetés par profil
+new Chart(document.getElementById('chartGrouped'), {
   type: 'bar',
   data: {
     labels: {{ profil_set_j|safe }},
     datasets: [
-      {label:'Validés', data:{{ profil_valides_j|safe }}, backgroundColor:'#28c76f'},
-      {label:'Rejetés', data:{{ profil_rejetes_j|safe }}, backgroundColor:'#ea5455'},
+      {label:'Validés', data:{{ profil_valides_j|safe }}, backgroundColor:'#28c76f', borderRadius:4},
+      {label:'Rejetés', data:{{ profil_rejetes_j|safe }}, backgroundColor:'#ea5455', borderRadius:4},
     ]
   },
   options: {
     responsive: true,
-    plugins: {legend:{position:'top'}},
-    scales: {x:{stacked:true}, y:{stacked:true, beginAtZero:true}}
+    maintainAspectRatio: false,
+    layout: { padding: { top: 20 } },
+    plugins: {
+      legend: { position: 'top' },
+      datalabels: {
+        anchor: 'end', align: 'top',
+        color: '#1B1464',
+        font: { weight: '700', size: 10 },
+        formatter: (v) => v,
+      },
+    },
+    scales: {
+      x: { stacked: false },
+      y: { stacked: false, beginAtZero: true },
+    },
   }
 });
 </script>
