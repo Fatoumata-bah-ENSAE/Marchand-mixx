@@ -1,5 +1,6 @@
 # Secrets
 .env
+README.md
 
 # Credentials Google Service Account (ne jamais committer)
 sync_scripts/mixx-import-service-account.json
