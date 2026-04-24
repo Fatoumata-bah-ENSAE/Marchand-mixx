@@ -1,19 +1,29 @@
+# Django
 Django>=5.0
+
+# SQL Server backend pour Django ORM (remplace psycopg2 + dj-database-url)
+mssql-django>=1.4
+pyodbc>=5.0
+
+# HTTP (appels API Kobo dans les scripts de sync)
 requests>=2.31
-openpyxl>=3.1
-django-crispy-forms>=2.0
-crispy-bootstrap5>=0.7
 
-# Planification automatique du sync pull_marchand.csv
-APScheduler>=3.10
-
-# Import ponctuel depuis Google Sheet (management command import_sheet)
+# Google Sheets (scripts de sync uniquement)
 gspread>=6.0
 google-auth>=2.0
+
+# Export Excel DataTables
+openpyxl>=3.1
+
+# PDF : fusion de documents par marchand
+pypdf>=4.0
+img2pdf>=0.4
+
+# UI
+django-crispy-forms>=2.0
+crispy-bootstrap5>=0.7
 
 # Production
 gunicorn>=21.2
 whitenoise>=6.6
-dj-database-url>=2.1
-psycopg2-binary>=2.9
 python-decouple>=3.8

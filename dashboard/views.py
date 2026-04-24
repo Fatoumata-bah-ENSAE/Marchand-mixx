@@ -1,43 +1,27 @@
+import io
 import json
+import logging
 from collections import Counter
 from datetime import date, timedelta
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import logout
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
 from .forms import UserCreateForm, UserEditForm
-from .models import TraitementQR, ImpressionQR
-from .kobo_marchand_service import (
-    fetch_submissions as fetch_marchands,
-    normalize as normalize_marchands,
-    get_cache_timestamp as marchand_cache_ts,
-    is_cache_ready as marchand_cache_ready,
-    start_background_fetch as marchand_bg_fetch,
-    get_last_error as marchand_last_error,
-    is_fetch_running as marchand_fetch_running,
-    deduplicate_first,
-    LABELS as LABELS_MARCHAND,
-)
-from .kobo_opener_service import (
-    fetch_submissions as fetch_openers,
-    normalize as normalize_openers,
-    get_cache_timestamp as opener_cache_ts,
-    is_cache_ready as opener_cache_ready,
-    start_background_fetch as opener_bg_fetch,
-    get_last_error as opener_last_error,
-    is_fetch_running as opener_fetch_running,
-    deduplicate_last,
-    LABELS as LABELS_OPENER,
-)
+from .models import ImpressionQR
+from . import sql_service
 
-# ══════════════════════════════════════════════════════════════
-#  Helpers
-# ══════════════════════════════════════════════════════════════
+logger = logging.getLogger('dashboard')
+
+# ── Helpers auth ─────────────────────────────────────────────────
 
 def admin_required(view_func):
     decorated = user_passes_test(
@@ -47,19 +31,27 @@ def admin_required(view_func):
     return login_required(decorated)
 
 
+def _can_edit(user):
+    try:
+        return user.profile.can_edit
+    except Exception:
+        return False
+
+
 def custom_logout(request):
     logout(request)
     return redirect('login')
 
 
+# ── Helpers données ───────────────────────────────────────────────
+
 def _apply_filters(rows, request, fields):
     """
-    Applique les filtres GET aux lignes. `fields` est un dict :
-        { 'nom_get': 'clé_dans_row' }
-    Une valeur vide ou 'tous' ne filtre pas.
+    Filtre rows selon les parametres GET.
+    fields : { 'nom_get': 'cle_dans_row' }
     """
     filtered = rows
-    applied = {}
+    applied  = {}
     for get_name, row_key in fields.items():
         val = (request.GET.get(get_name) or '').strip()
         if val and val.lower() != 'tous':
@@ -74,26 +66,6 @@ def _distinct_sorted(rows, key):
     return sorted(vals)
 
 
-def _merge_traitements(rows):
-    """Ajoute traitement / raison_rejet / statut_qr à chaque row."""
-    traitements = {
-        t.num_marchand: t
-        for t in TraitementQR.objects.all()
-    }
-    for row in rows:
-        num = row.get('num_marchand_pull', '')
-        t = traitements.get(num)
-        if t:
-            row['traitement']   = t.traitement
-            row['raison_rejet'] = t.raison_rejet
-            row['statut_qr']    = t.statut_qr
-        else:
-            row['traitement']   = 'en_attente'
-            row['raison_rejet'] = ''
-            row['statut_qr']    = ''
-    return rows
-
-
 def _counts_by(rows, key):
     c = Counter()
     for r in rows:
@@ -106,11 +78,22 @@ def _count_date(rows, key, target_iso):
     return sum(1 for r in rows if (r.get(key) or '')[:10] == target_iso)
 
 
-def _parse_iso(d: str):
+def _parse_iso(d):
     try:
         return date.fromisoformat(d)
     except Exception:
         return None
+
+
+def _last_sync():
+    """Retourne la date de derniere sync (cache 5 min)."""
+    val = cache.get('last_sync_at')
+    if val:
+        return val
+    val = sql_service.get_last_sync_date()
+    if val:
+        cache.set('last_sync_at', val, 300)
+    return val
 
 
 # ══════════════════════════════════════════════════════════════
@@ -119,25 +102,17 @@ def _parse_iso(d: str):
 
 @login_required
 def dashboard_marchand(request):
-    if not marchand_cache_ready():
-        marchand_bg_fetch()
-        return render(request, 'dashboard/loading.html', {
-            'page_title':   'Marchands',
-            'poll_url':     '/api/cache-status/?type=marchand',
-            'redirect_url':  request.path,
-        })
+    try:
+        rows = sql_service.get_marchands()
+    except Exception as exc:
+        logger.error("Erreur lecture marchand_complet : %s", exc)
+        rows = []
 
-    rows = normalize_marchands(fetch_marchands())
-    rows = deduplicate_first(rows)
-    rows = _merge_traitements(rows)
+    opts_equipe = _distinct_sorted(rows, 'equipe')
+    opts_profil = _distinct_sorted(rows, 'profil_marchand')
+    opts_type   = _distinct_sorted(rows, 'type_structure_marchand')
+    opts_region = _distinct_sorted(rows, 'region')
 
-    # Options de filtre (avant filtrage, pour voir toutes les valeurs)
-    opts_equipe  = _distinct_sorted(rows, 'equipe')
-    opts_profil  = _distinct_sorted(rows, 'profil_marchand')
-    opts_type    = _distinct_sorted(rows, 'type_structure_marchand')
-    opts_region  = _distinct_sorted(rows, 'region')
-
-    # Application des filtres
     filtered, applied = _apply_filters(rows, request, {
         'equipe': 'equipe',
         'profil': 'profil_marchand',
@@ -145,15 +120,13 @@ def dashboard_marchand(request):
         'region': 'region',
     })
 
-    # ── KPIs ────────────────────────────────────────────────────
     today = date.today()
     j0 = today.isoformat()
     j1 = (today - timedelta(days=1)).isoformat()
     j7 = (today - timedelta(days=7)).isoformat()
 
-    # Durée collectée : min(date_remontee) → today
     dates_iso = [r.get('date_remontee_marchand') or '' for r in filtered]
-    dates_iso = [d for d in dates_iso if d and len(d) == 10]
+    dates_iso = [d[:10] for d in dates_iso if d and len(d) >= 10]
     if dates_iso:
         d_min = min(dates_iso)
         try:
@@ -163,62 +136,57 @@ def dashboard_marchand(request):
     else:
         duree_jours = 0
 
-    nb_total = len(filtered)
-    nb_j0 = _count_date(filtered, 'date_remontee_marchand', j0)
-    nb_j1 = _count_date(filtered, 'date_remontee_marchand', j1)
-    nb_j7 = _count_date(filtered, 'date_remontee_marchand', j7)
-    nb_valides = sum(1 for r in filtered if r['traitement'] == 'valide')
-    nb_rejetes = sum(1 for r in filtered if r['traitement'] == 'rejete')
+    nb_total      = len(filtered)
+    nb_valides    = sum(1 for r in filtered if r.get('traitement') == 'valide')
+    nb_rejetes    = sum(1 for r in filtered if r.get('traitement') == 'rejete')
     nb_non_traites = nb_total - nb_valides - nb_rejetes
 
     kpis = {
-        'duree_jours':    duree_jours,
-        'total':          nb_total,
-        'nb_j0':          nb_j0,
-        'nb_j1':          nb_j1,
-        'nb_j7':          nb_j7,
-        'valides':        nb_valides,
-        'rejetes':        nb_rejetes,
-        'non_traites':    nb_non_traites,
+        'duree_jours':  duree_jours,
+        'total':        nb_total,
+        'nb_j0':        _count_date(filtered, 'date_remontee_marchand', j0),
+        'nb_j1':        _count_date(filtered, 'date_remontee_marchand', j1),
+        'nb_j7':        _count_date(filtered, 'date_remontee_marchand', j7),
+        'valides':      nb_valides,
+        'rejetes':      nb_rejetes,
+        'non_traites':  nb_non_traites,
     }
 
-    # ── Graphiques ──────────────────────────────────────────────
     profils = _counts_by(filtered, 'profil_marchand')
     types   = _counts_by(filtered, 'type_structure_marchand')
     equipes = _counts_by(filtered, 'equipe')
     regions = _counts_by(filtered, 'region')
 
-    # Validées / Rejetées par profil
-    profil_set = sorted(profils.keys())
+    profil_set     = sorted(profils.keys())
     profil_valides = [
         sum(1 for r in filtered
             if (r.get('profil_marchand') or 'Non renseigné') == p
-            and r['traitement'] == 'valide')
+            and r.get('traitement') == 'valide')
         for p in profil_set
     ]
     profil_rejetes = [
         sum(1 for r in filtered
             if (r.get('profil_marchand') or 'Non renseigné') == p
-            and r['traitement'] == 'rejete')
+            and r.get('traitement') == 'rejete')
         for p in profil_set
     ]
 
     context = {
         'kpis':        kpis,
         'nb_rows':     nb_total,
-        'cache_at':    marchand_cache_ts(),
+        'cache_at':    _last_sync(),
+        'can_edit':    _can_edit(request.user),
         'rows_json':   json.dumps(filtered, ensure_ascii=False, default=str),
         'filters': {
-            'equipe':  applied.get('equipe', ''),
-            'profil':  applied.get('profil', ''),
-            'type':    applied.get('type', ''),
-            'region':  applied.get('region', ''),
+            'equipe': applied.get('equipe', ''),
+            'profil': applied.get('profil', ''),
+            'type':   applied.get('type', ''),
+            'region': applied.get('region', ''),
         },
         'opts_equipe': opts_equipe,
         'opts_profil': opts_profil,
         'opts_type':   opts_type,
         'opts_region': opts_region,
-
         'profils_labels_j': json.dumps(list(profils.keys())),
         'profils_values_j': json.dumps(list(profils.values())),
         'types_labels_j':   json.dumps(list(types.keys())),
@@ -227,8 +195,7 @@ def dashboard_marchand(request):
         'equipes_values_j': json.dumps(list(equipes.values())),
         'regions_labels_j': json.dumps(list(regions.keys())),
         'regions_values_j': json.dumps(list(regions.values())),
-
-        'profil_set_j':    json.dumps(profil_set),
+        'profil_set_j':     json.dumps(profil_set),
         'profil_valides_j': json.dumps(profil_valides),
         'profil_rejetes_j': json.dumps(profil_rejetes),
     }
@@ -238,53 +205,46 @@ def dashboard_marchand(request):
 @login_required
 @require_POST
 def api_traitement_update(request, num_marchand):
-    """
-    AJAX — mise à jour de traitement / raison_rejet depuis la DataTable.
-    Body JSON : { traitement?, raison_rejet? }
-    """
+    """AJAX — mise a jour traitement / raison_rejet depuis la DataTable."""
+    if not _can_edit(request.user) and not request.user.is_staff:
+        return JsonResponse({'error': 'Permission refusee'}, status=403)
     try:
         data = json.loads(request.body)
     except (json.JSONDecodeError, ValueError):
         return JsonResponse({'error': 'JSON invalide'}, status=400)
 
-    obj, _ = TraitementQR.objects.get_or_create(
-        num_marchand=num_marchand,
-        defaults={'updated_by': request.user},
-    )
-    if 'traitement' in data:
-        val = data['traitement']
-        if val in ('en_attente', 'valide', 'rejete'):
-            obj.traitement = val
-            if val != 'rejete':
-                obj.raison_rejet = ''
-    if 'raison_rejet' in data:
-        obj.raison_rejet = str(data['raison_rejet'])
-    obj.updated_by = request.user
-    obj.save()
-    return JsonResponse({
-        'success':      True,
-        'traitement':   obj.traitement,
-        'raison_rejet': obj.raison_rejet,
-    })
+    traitement   = data.get('traitement')
+    raison_rejet = data.get('raison_rejet', '')
+
+    if traitement is not None:
+        if traitement not in ('en_attente', 'valide', 'rejete'):
+            return JsonResponse({'error': 'Valeur traitement invalide'}, status=400)
+        if traitement != 'rejete':
+            raison_rejet = ''
+        sql_service.update_traitement(
+            num_marchand, traitement, raison_rejet, request.user.username
+        )
+    elif 'raison_rejet' in data:
+        # Mise a jour raison seule sans changer traitement
+        # On relit le traitement courant pour ne pas l'ecraser
+        sql_service.update_traitement(
+            num_marchand, None, str(data['raison_rejet']), request.user.username
+        )
+
+    return JsonResponse({'success': True, 'traitement': traitement, 'raison_rejet': raison_rejet})
 
 
 # ══════════════════════════════════════════════════════════════
-#  ONGLET 2 — DASHBOARD OPENER (pose QR)
+#  ONGLET 2 — SUIVI OPENER (pose QR)
 # ══════════════════════════════════════════════════════════════
 
 @login_required
 def dashboard_opener(request):
-    if not opener_cache_ready():
-        opener_bg_fetch()
-        return render(request, 'dashboard/loading.html', {
-            'page_title':   'Suivi Opener',
-            'poll_url':     '/api/cache-status/?type=opener',
-            'redirect_url':  request.path,
-        })
-
-    # Le cache contient déjà les rows dédoublonnées (dernière visite par
-    # num_marchand_pull) — dedup appliquée dans kobo_opener_service._do_fetch.
-    rows = normalize_openers(fetch_openers())
+    try:
+        rows = sql_service.get_openers()
+    except Exception as exc:
+        logger.error("Erreur lecture kobo_pose_qr : %s", exc)
+        rows = []
 
     opts_equipe = _distinct_sorted(rows, 'equipe')
     opts_profil = _distinct_sorted(rows, 'profil_marchand')
@@ -304,7 +264,7 @@ def dashboard_opener(request):
     j7 = (today - timedelta(days=7)).isoformat()
 
     dates_iso = [r.get('date_depose') or '' for r in filtered]
-    dates_iso = [d for d in dates_iso if d and len(d) == 10]
+    dates_iso = [d[:10] for d in dates_iso if d and len(d) >= 10]
     if dates_iso:
         d_min = min(dates_iso)
         try:
@@ -330,7 +290,7 @@ def dashboard_opener(request):
     context = {
         'kpis':      kpis,
         'nb_rows':   len(filtered),
-        'cache_at':  opener_cache_ts(),
+        'cache_at':  _last_sync(),
         'rows_json': json.dumps(filtered, ensure_ascii=False, default=str),
         'filters': {
             'equipe': applied.get('equipe', ''),
@@ -342,7 +302,6 @@ def dashboard_opener(request):
         'opts_profil': opts_profil,
         'opts_type':   opts_type,
         'opts_region': opts_region,
-
         'equipes_labels_j': json.dumps(list(equipes.keys())),
         'equipes_values_j': json.dumps(list(equipes.values())),
         'profils_labels_j': json.dumps(list(profils.keys())),
@@ -356,25 +315,18 @@ def dashboard_opener(request):
 
 
 # ══════════════════════════════════════════════════════════════
-#  ONGLET 3 — CRÉATION QR (2 sous-onglets)
+#  ONGLET 3 — CREATION QR (2 sous-onglets)
 # ══════════════════════════════════════════════════════════════
 
 @login_required
 def qr_creation(request):
-    if not marchand_cache_ready():
-        marchand_bg_fetch()
-        return render(request, 'dashboard/loading.html', {
-            'page_title':   'Création QR',
-            'poll_url':     '/api/cache-status/?type=marchand',
-            'redirect_url':  request.path,
-        })
+    try:
+        rows = sql_service.get_marchands()
+    except Exception as exc:
+        logger.error("Erreur lecture marchands pour QR : %s", exc)
+        rows = []
 
-    rows = normalize_marchands(fetch_marchands())
-    rows = deduplicate_first(rows)
-    rows = _merge_traitements(rows)
-
-    # Sous-onglet A : marchands validés uniquement
-    valides = [r for r in rows if r['traitement'] == 'valide']
+    valides = [r for r in rows if r.get('traitement') == 'valide']
 
     opts_profil = _distinct_sorted(valides, 'profil_marchand')
     opts_type   = _distinct_sorted(valides, 'type_structure_marchand')
@@ -387,38 +339,35 @@ def qr_creation(request):
     })
 
     nb_valides = len(filtered)
-    nb_generes = sum(1 for r in filtered if r['statut_qr'] == 'généré')
-    nb_erreurs = sum(1 for r in filtered if r['statut_qr'] == 'Aucun QR associé')
-    ratio = round(nb_generes / nb_valides * 100, 1) if nb_valides else 0
+    nb_generes = sum(1 for r in filtered if r.get('statut_qr') == 'généré')
+    nb_erreurs = sum(1 for r in filtered if r.get('statut_qr') == 'Aucun QR associé')
+    ratio      = round(nb_generes / nb_valides * 100, 1) if nb_valides else 0
 
     kpis = {
-        'valides':     nb_valides,
-        'generes':     nb_generes,
-        'erreurs':     nb_erreurs,
-        'ratio':       ratio,
+        'valides': nb_valides,
+        'generes': nb_generes,
+        'erreurs': nb_erreurs,
+        'ratio':   ratio,
     }
 
-    # Graphs : QR générés par… parmi les validées filtrées
-    gen = [r for r in filtered if r['statut_qr'] == 'généré']
+    gen        = [r for r in filtered if r.get('statut_qr') == 'généré']
     gen_profil = _counts_by(gen, 'profil_marchand')
     gen_type   = _counts_by(gen, 'type_structure_marchand')
     gen_region = _counts_by(gen, 'region')
 
-    # Sous-onglet B : suivi impressions
-    impressions = list(ImpressionQR.objects.all().order_by('-date'))
-    total_imprimes = sum(i.nombre for i in impressions)
-
-    impressions_rows = [{
-        'id':      i.pk,
-        'date':    i.date.isoformat(),
-        'nombre':  i.nombre,
-    } for i in impressions]
+    # Sous-onglet B : impressions
+    impressions = list(ImpressionQR.objects.all().order_by('-date_impression'))
+    total_imprimes = sum(i.nombre_qr for i in impressions)
+    impressions_rows = [
+        {'id': i.pk, 'date': i.date_impression.isoformat(), 'nombre': i.nombre_qr}
+        for i in impressions
+    ]
 
     context = {
         'kpis':      kpis,
-        'cache_at':  marchand_cache_ts(),
+        'cache_at':  _last_sync(),
+        'can_edit':  _can_edit(request.user),
         'rows_json': json.dumps(filtered, ensure_ascii=False, default=str),
-
         'filters': {
             'profil': applied.get('profil', ''),
             'type':   applied.get('type', ''),
@@ -427,14 +376,12 @@ def qr_creation(request):
         'opts_profil': opts_profil,
         'opts_type':   opts_type,
         'opts_region': opts_region,
-
         'gen_profil_labels_j': json.dumps(list(gen_profil.keys())),
         'gen_profil_values_j': json.dumps(list(gen_profil.values())),
         'gen_type_labels_j':   json.dumps(list(gen_type.keys())),
         'gen_type_values_j':   json.dumps(list(gen_type.values())),
         'gen_region_labels_j': json.dumps(list(gen_region.keys())),
         'gen_region_values_j': json.dumps(list(gen_region.values())),
-
         'total_imprimes':   total_imprimes,
         'impressions_json': json.dumps(impressions_rows, ensure_ascii=False),
     }
@@ -444,10 +391,9 @@ def qr_creation(request):
 @login_required
 @require_POST
 def api_statut_qr_update(request, num_marchand):
-    """
-    AJAX — mise à jour de statut_qr depuis la DataTable.
-    Body JSON : { statut_qr }   valeurs : '', 'généré', 'Aucun QR associé'
-    """
+    """AJAX — mise a jour statut_qr depuis la DataTable."""
+    if not _can_edit(request.user) and not request.user.is_staff:
+        return JsonResponse({'error': 'Permission refusee'}, status=403)
     try:
         data = json.loads(request.body)
     except (json.JSONDecodeError, ValueError):
@@ -457,20 +403,16 @@ def api_statut_qr_update(request, num_marchand):
     if val not in ('', 'généré', 'Aucun QR associé'):
         return JsonResponse({'error': 'Valeur invalide'}, status=400)
 
-    obj, _ = TraitementQR.objects.get_or_create(
-        num_marchand=num_marchand,
-        defaults={'updated_by': request.user},
-    )
-    obj.statut_qr = val
-    obj.updated_by = request.user
-    obj.save()
-    return JsonResponse({'success': True, 'statut_qr': obj.statut_qr})
+    sql_service.update_statut_qr(num_marchand, val or None, request.user.username)
+    return JsonResponse({'success': True, 'statut_qr': val})
 
 
 @login_required
 @require_POST
 def api_impression_create(request):
-    """AJAX — créer une entrée ImpressionQR."""
+    """AJAX — creer une entree ImpressionQR."""
+    if not _can_edit(request.user) and not request.user.is_staff:
+        return JsonResponse({'error': 'Permission refusee'}, status=403)
     try:
         data = json.loads(request.body)
     except (json.JSONDecodeError, ValueError):
@@ -484,20 +426,27 @@ def api_impression_create(request):
     except (TypeError, ValueError):
         return JsonResponse({'error': 'Nombre invalide'}, status=400)
     if nombre < 0:
-        return JsonResponse({'error': 'Nombre négatif interdit'}, status=400)
+        return JsonResponse({'error': 'Nombre negatif interdit'}, status=400)
 
-    obj = ImpressionQR.objects.create(date=d, nombre=nombre, created_by=request.user)
+    obj = ImpressionQR.objects.create(
+        date_impression=d,
+        nombre_qr=nombre,
+        cree_par=request.user.username,
+    )
     return JsonResponse({
         'success': True,
-        'id':      obj.pk,
-        'date':    obj.date.isoformat(),
-        'nombre':  obj.nombre,
+        'id':     obj.pk,
+        'date':   obj.date_impression.isoformat(),
+        'nombre': obj.nombre_qr,
     })
 
 
 @login_required
 @require_POST
 def api_impression_update(request, pk):
+    """AJAX — modifier une entree ImpressionQR."""
+    if not _can_edit(request.user) and not request.user.is_staff:
+        return JsonResponse({'error': 'Permission refusee'}, status=403)
     try:
         data = json.loads(request.body)
     except (json.JSONDecodeError, ValueError):
@@ -508,52 +457,156 @@ def api_impression_update(request, pk):
         d = _parse_iso(str(data['date']))
         if not d:
             return JsonResponse({'error': 'Date invalide'}, status=400)
-        obj.date = d
+        obj.date_impression = d
     if 'nombre' in data:
         try:
             n = int(data['nombre'])
         except (TypeError, ValueError):
             return JsonResponse({'error': 'Nombre invalide'}, status=400)
         if n < 0:
-            return JsonResponse({'error': 'Nombre négatif interdit'}, status=400)
-        obj.nombre = n
+            return JsonResponse({'error': 'Nombre negatif interdit'}, status=400)
+        obj.nombre_qr = n
     obj.save()
     return JsonResponse({
         'success': True,
-        'id':      obj.pk,
-        'date':    obj.date.isoformat(),
-        'nombre':  obj.nombre,
+        'id':     obj.pk,
+        'date':   obj.date_impression.isoformat(),
+        'nombre': obj.nombre_qr,
     })
 
 
 @login_required
 @require_POST
 def api_impression_delete(request, pk):
+    """AJAX — supprimer une entree ImpressionQR."""
+    if not _can_edit(request.user) and not request.user.is_staff:
+        return JsonResponse({'error': 'Permission refusee'}, status=403)
     obj = get_object_or_404(ImpressionQR, pk=pk)
     obj.delete()
     return JsonResponse({'success': True})
 
 
 # ══════════════════════════════════════════════════════════════
-#  CARTOGRAPHIE (onglet intact)
+#  TELECHARGEMENT PDF (dossier marchand complet)
+# ══════════════════════════════════════════════════════════════
+
+@login_required
+def download_pdf_marchand(request, num_marchand):
+    """
+    Genere un PDF en fusionnant tous les documents Kobo d'un marchand.
+    Chaque image est convertie en page PDF via img2pdf, puis mergee avec pypdf.
+    """
+    import requests as http_req
+
+    info = sql_service.get_marchand_doc_urls(num_marchand)
+    if not info or not info['urls']:
+        return HttpResponse('Aucun document disponible pour ce marchand.', status=404)
+
+    kobo_base = getattr(settings, 'KOBO_BASE_URL', '').rstrip('/')
+    token     = getattr(settings, 'KOBO_API_TOKEN', '')
+    headers   = {'Authorization': f'Token {token}'}
+
+    try:
+        from pypdf import PdfWriter, PdfReader
+        import img2pdf
+    except ImportError:
+        return HttpResponse('Librairies PDF non installees (pypdf, img2pdf).', status=500)
+
+    writer = PdfWriter()
+
+    for url in info['urls']:
+        if not url:
+            continue
+        try:
+            resp = http_req.get(url, headers=headers, timeout=30)
+            if not resp.ok:
+                logger.warning("Doc non accessible (%d) : %s", resp.status_code, url)
+                continue
+            content_type = resp.headers.get('Content-Type', '')
+            data = resp.content
+
+            if 'pdf' in content_type.lower():
+                reader = PdfReader(io.BytesIO(data))
+                for page in reader.pages:
+                    writer.add_page(page)
+            else:
+                # Image → conversion en PDF via img2pdf
+                try:
+                    pdf_bytes = img2pdf.convert(data)
+                    reader = PdfReader(io.BytesIO(pdf_bytes))
+                    for page in reader.pages:
+                        writer.add_page(page)
+                except Exception as img_exc:
+                    logger.warning("Conversion image echouee pour %s : %s", url, img_exc)
+        except Exception as exc:
+            logger.warning("Erreur telechargement %s : %s", url, exc)
+            continue
+
+    if len(writer.pages) == 0:
+        return HttpResponse('Impossible de recuperer les documents.', status=502)
+
+    buf = io.BytesIO()
+    writer.write(buf)
+    buf.seek(0)
+
+    nom_fichier = f"dossier_{num_marchand}.pdf".replace(' ', '_')
+    resp = HttpResponse(buf.read(), content_type='application/pdf')
+    resp['Content-Disposition'] = f'attachment; filename="{nom_fichier}"'
+    return resp
+
+
+# ══════════════════════════════════════════════════════════════
+#  ENDPOINT SIGNAL SYNC (appele par local_sync.py apres sync)
+# ══════════════════════════════════════════════════════════════
+
+@csrf_exempt
+@require_POST
+def api_sync_complete(request):
+    """
+    Endpoint appele par local_sync.py apres chaque synchronisation.
+    Verifie le token SYNC_SECRET, invalide le cache last_sync_at.
+    """
+    expected = getattr(settings, 'SYNC_SECRET', '')
+    if expected:
+        token = request.headers.get('X-Sync-Token', '')
+        if token != expected:
+            return JsonResponse({'error': 'Token invalide'}, status=403)
+
+    try:
+        payload = json.loads(request.body or '{}')
+    except (json.JSONDecodeError, ValueError):
+        payload = {}
+
+    # Invalider le cache pour forcer une relecture de la date de sync
+    cache.delete('last_sync_at')
+
+    sync_date = payload.get('sync_date', '')
+    logger.info(
+        "Sync complete recue — date: %s, inseres: %s, upserts: %s",
+        sync_date,
+        payload.get('marchand_inseres', '?'),
+        payload.get('pose_qr_upserts', '?'),
+    )
+    return JsonResponse({'status': 'ok', 'sync_date': sync_date})
+
+
+# ══════════════════════════════════════════════════════════════
+#  CARTOGRAPHIE
 # ══════════════════════════════════════════════════════════════
 
 @login_required
 def carto_marchand(request):
-    if not marchand_cache_ready():
-        marchand_bg_fetch()
-        return render(request, 'dashboard/loading.html', {
-            'page_title':   'Carte Marchands',
-            'poll_url':     '/api/cache-status/?type=marchand',
-            'redirect_url':  request.path,
-        })
+    try:
+        rows = sql_service.get_marchands()
+    except Exception as exc:
+        logger.error("Erreur lecture marchands pour carto : %s", exc)
+        rows = []
 
-    rows = normalize_marchands(fetch_marchands())
     points = []
     for r in rows:
         lat = r.get('latitude')
         lng = r.get('longitude')
-        if lat in ('', None) or lng in ('', None):
+        if not lat or not lng:
             continue
         try:
             lat_f, lng_f = float(lat), float(lng)
@@ -573,8 +626,10 @@ def carto_marchand(request):
             'num_marchand': r.get('num_marchand_pull', ''),
             'equipe':       r.get('equipe', ''),
         })
+
     regions = Counter(p['region'] or 'Non renseigné' for p in points)
     regions_sorted = sorted(regions.items(), key=lambda x: -x[1])
+
     return render(request, 'dashboard/carto_marchand.html', {
         'points_json':  json.dumps(points, ensure_ascii=False),
         'nb_points':    len(points),
@@ -584,110 +639,36 @@ def carto_marchand(request):
             ensure_ascii=False,
         ),
         'nb_regions':   len(regions),
+        'cache_at':     _last_sync(),
     })
 
 
 # ══════════════════════════════════════════════════════════════
-#  DIAGNOSTICS
+#  PROXY IMAGE KOBOTOOLBOX
 # ══════════════════════════════════════════════════════════════
-
-def serve_pull_csv(request):
-    from django.conf import settings as djset
-    import os
-
-    expected = getattr(djset, 'CSV_API_TOKEN', '')
-    if expected:
-        if request.GET.get('token', '') != expected:
-            return HttpResponse('Accès refusé : token invalide.', status=403,
-                                content_type='text/plain')
-    csv_path = djset.PULL_MARCHAND_CSV_PATH
-    if not os.path.exists(csv_path):
-        from sync.csv_sync import fetch_marchand_rows, build_csv_content, save_csv_locally
-        save_csv_locally(build_csv_content(fetch_marchand_rows()))
-    if not os.path.exists(csv_path):
-        return HttpResponse('CSV non disponible — aucune donnée.', status=503,
-                            content_type='text/plain')
-    with open(csv_path, 'rb') as f:
-        content = f.read()
-    resp = HttpResponse(content, content_type='text/csv')
-    resp['Content-Disposition'] = 'inline; filename="pull_marchand.csv"'
-    resp['Cache-Control'] = 'no-cache, no-store, must-revalidate'
-    resp['X-Content-Type-Options'] = 'nosniff'
-    return resp
-
-
-@login_required
-def cache_status(request):
-    cache_type = request.GET.get('type', 'marchand')
-    if cache_type == 'opener':
-        ready   = opener_cache_ready()
-        error   = opener_last_error()
-        running = opener_fetch_running()
-    else:
-        ready   = marchand_cache_ready()
-        error   = marchand_last_error()
-        running = marchand_fetch_running()
-    payload = {'ready': ready, 'running': running}
-    if not ready and error:
-        payload['error'] = error
-    return JsonResponse(payload)
-
-
-@login_required
-def kobo_diagnostic(request):
-    import requests as http_req
-    from django.conf import settings as djset
-    token = djset.KOBO_API_TOKEN
-    base = djset.KOBO_BASE_URL
-    uid_m = djset.KOBO_MARCHAND_ASSET_UID
-    uid_o = djset.KOBO_OPENER_ASSET_UID
-
-    result = {'steps': []}
-    hdrs = {'Authorization': f"Token {token}"}
-    try:
-        r = http_req.get(f"{base}/api/v2/me/", headers=hdrs, timeout=10)
-        result['steps'].append({
-            'test': 'Authentification', 'ok': r.ok, 'status': r.status_code,
-            'detail': r.json().get('username', '') if r.ok else r.text[:120],
-        })
-    except Exception as e:
-        result['steps'].append({'test': 'Authentification', 'ok': False, 'detail': str(e)})
-    for label, uid in [('Formulaire Marchands', uid_m), ('Formulaire Opener', uid_o)]:
-        if not uid:
-            result['steps'].append({'test': label, 'ok': False, 'detail': 'UID non configuré'})
-            continue
-        try:
-            r = http_req.get(f"{base}/api/v2/assets/{uid}/?format=json", headers=hdrs, timeout=10)
-            result['steps'].append({
-                'test': label, 'ok': r.ok, 'status': r.status_code,
-                'detail': r.json().get('name', '') if r.ok else r.text[:120],
-            })
-        except Exception as e:
-            result['steps'].append({'test': label, 'ok': False, 'detail': str(e)})
-    result['all_ok'] = all(s['ok'] for s in result['steps'])
-    return JsonResponse(result, json_dumps_params={'ensure_ascii': False})
-
 
 @login_required
 def api_image_proxy(request):
     import requests as http_req
-    from django.conf import settings as djset
 
     url = request.GET.get('url', '').strip()
     if not url:
-        return HttpResponse('Paramètre url manquant.', status=400)
-    kobo_base = djset.KOBO_BASE_URL.rstrip('/')
+        return HttpResponse('Parametre url manquant.', status=400)
+    kobo_base = getattr(settings, 'KOBO_BASE_URL', '').rstrip('/')
     if not url.startswith(kobo_base):
-        return HttpResponse('URL non autorisée.', status=403)
+        return HttpResponse('URL non autorisee.', status=403)
     try:
         resp = http_req.get(
             url,
-            headers={'Authorization': f"Token {djset.KOBO_API_TOKEN}"},
+            headers={'Authorization': f"Token {settings.KOBO_API_TOKEN}"},
             timeout=20, stream=True,
         )
         if not resp.ok:
             return HttpResponse(f'Image non disponible (HTTP {resp.status_code}).', status=502)
-        return HttpResponse(resp.content, content_type=resp.headers.get('Content-Type', 'image/jpeg'))
+        return HttpResponse(
+            resp.content,
+            content_type=resp.headers.get('Content-Type', 'image/jpeg'),
+        )
     except Exception as exc:
         return HttpResponse(f'Erreur proxy : {exc}', status=502)
 

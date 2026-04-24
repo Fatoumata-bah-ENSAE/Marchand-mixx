@@ -239,6 +239,7 @@
           <th>RCCM #</th>
           <th>Traitement</th>
           <th>Raison rejet</th>
+          <th>PDF</th>
         </tr>
       </thead>
       <tfoot>
@@ -270,6 +271,7 @@
           <th>RCCM #</th>
           <th>Traitement</th>
           <th>Raison rejet</th>
+          <th>PDF</th>
         </tr>
       </tfoot>
     </table>
@@ -312,6 +314,15 @@ function dateFr(iso) {
   if (!iso || iso.length < 10) return '';
   const [y,m,d] = iso.substring(0,10).split('-');
   return `${d}/${m}/${y}`;
+}
+
+function pdfBtn(row) {
+  const num = encodeURIComponent(row.num_marchand_pull || '');
+  if (!num) return '<span class="text-muted">—</span>';
+  return `<a href="/api/download-pdf/${num}/" class="btn btn-sm btn-outline-secondary"
+     title="Télécharger le dossier PDF" style="border-radius:7px; padding:3px 9px;">
+    <i class="bi bi-file-earmark-pdf"></i>
+  </a>`;
 }
 
 function trtSelect(row) {
@@ -374,8 +385,9 @@ $(function() {
       {data:'pieces_dispos'},
       {data:'ninea'},
       {data:'rccm'},
-      {data:null, render:(d,t,r)=>trtSelect(r), orderable:false},
+      {data:null, render:(d,t,r)=>trtSelect(r),   orderable:false},
       {data:null, render:(d,t,r)=>raisonInput(r), orderable:false},
+      {data:null, render:(d,t,r)=>pdfBtn(r),      orderable:false, className:'no-export'},
     ],
   });
 

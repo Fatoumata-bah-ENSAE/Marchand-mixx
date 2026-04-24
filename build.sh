@@ -1,25 +1,32 @@
 #!/usr/bin/env bash
+# Script de build pour Render.com
+# Installe le driver ODBC Microsoft pour SQL Server, puis configure Django.
 set -o errexit
 
-echo "[build] 1/5 Install deps..."
-pip install -r requirements.txt
-
-echo "[build] 2/5 Collect static (verbose)..."
-python manage.py collectstatic --no-input --verbosity 2
-# Vérif explicite : si STATIC_ROOT est vide, on log un warning (non fatal).
-if [ ! -d "staticfiles" ] || [ -z "$(ls -A staticfiles 2>/dev/null)" ]; then
-    echo "[build][WARN] staticfiles/ absent ou vide après collectstatic !"
+echo "=== [1/5] Installation ODBC Driver 17 for SQL Server ==="
+# Render tourne sur Ubuntu 22.04
+if ! command -v odbcinst &> /dev/null; then
+    curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
+        | gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+    curl -fsSL https://packages.microsoft.com/config/ubuntu/22.04/prod.list \
+        | tee /etc/apt/sources.list.d/mssql-release.list
+    apt-get update -y
+    ACCEPT_EULA=Y apt-get install -y msodbcsql17 unixodbc unixodbc-dev
+    echo "ODBC Driver 17 installe."
 else
-    echo "[build] staticfiles OK : $(ls staticfiles | wc -l) entrées."
+    echo "ODBC deja present."
 fi
 
-echo "[build] 3/5 Migrate..."
+echo "=== [2/5] Installation des dependances Python ==="
+pip install -r requirements.txt
+
+echo "=== [3/5] Fichiers statiques ==="
+python manage.py collectstatic --no-input
+
+echo "=== [4/5] Migrations Django (auth + ImpressionQR + UserProfile) ==="
 python manage.py migrate --no-input
 
-echo "[build] 4/5 Create cache table (idempotent)..."
-python manage.py createcachetable || echo "[build] Table cache déjà existante."
+echo "=== [5/5] Creation des utilisateurs initiaux ==="
+python manage.py create_initial_users
 
-echo "[build] 5/5 Warm cache KoboToolbox (non-fatal)..."
-python manage.py warm_cache || echo "[build] warm_cache échoué — cache chargé à la première requête."
-
-echo "[build] Done."
+echo "=== Build termine ==="

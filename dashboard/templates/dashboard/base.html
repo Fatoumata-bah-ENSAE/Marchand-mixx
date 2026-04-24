@@ -330,13 +330,6 @@
        {% if 'admin' in request.resolver_match.url_name %}active{% endif %}">
       <i class="bi bi-people-fill"></i> Utilisateurs
     </a>
-    <a href="{% url 'sync_status' %}" class="sidebar-link
-       {% if 'sync' in request.resolver_match.url_name %}active{% endif %}">
-      <i class="bi bi-arrow-repeat"></i> Sync CSV
-    </a>
-    <a href="{% url 'kobo_diagnostic' %}" class="sidebar-link" target="_blank">
-      <i class="bi bi-activity"></i> Diagnostic API
-    </a>
     {% endif %}
   </nav>
 
@@ -366,12 +359,12 @@
   <div class="topbar-title">
     {% block page_title %}Dashboard Mixx{% endblock %}
     {% if cache_at %}
-      <span class="topbar-badge" title="Données chargées depuis KoboToolbox le {{ cache_at }}">
+      <span class="topbar-badge" title="Dernière sync SQL Server : {{ cache_at }}">
         <i class="bi bi-database-check" style="font-size:.75rem;"></i> {{ cache_at }}
       </span>
     {% else %}
       <span class="topbar-badge" style="background:rgba(255,192,0,.18); color:#FFC000;">
-        <i class="bi bi-arrow-repeat" style="font-size:.75rem;"></i> Chargement…
+        <i class="bi bi-database-slash" style="font-size:.75rem;"></i> Aucune sync
       </span>
     {% endif %}
   </div>

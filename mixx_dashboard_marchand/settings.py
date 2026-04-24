@@ -1,36 +1,27 @@
 from pathlib import Path
-import dj_database_url
-from decouple import config, Csv
 import re
+from decouple import config, Csv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# ── Sécurité ──────────────────────────────────────────────────
+# ── Securite ────────────────────────────────────────────────────
 SECRET_KEY    = config('SECRET_KEY', default='dev-secret-key-insecure-change-me')
 DEBUG         = config('DEBUG', default=False, cast=bool)
 ALLOWED_HOSTS = config('ALLOWED_HOSTS', default='127.0.0.1,localhost', cast=Csv())
 
-# Render.com : accepte automatiquement le domaine *.onrender.com
 RENDER_EXTERNAL_HOSTNAME = config('RENDER_EXTERNAL_HOSTNAME', default='')
 if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
     ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
 
-# CSRF : requis par Django 4+ pour les POST HTTPS (login, formulaires, webhook)
-# Sans ces origines autorisées, tout POST depuis le domaine Render renvoie 403/500.
-CSRF_TRUSTED_ORIGINS = config(
-    'CSRF_TRUSTED_ORIGINS',
-    default='',
-    cast=Csv(),
-) or []
+CSRF_TRUSTED_ORIGINS = config('CSRF_TRUSTED_ORIGINS', default='', cast=Csv()) or []
 if RENDER_EXTERNAL_HOSTNAME:
     origin = f'https://{RENDER_EXTERNAL_HOSTNAME}'
     if origin not in CSRF_TRUSTED_ORIGINS:
         CSRF_TRUSTED_ORIGINS.append(origin)
-# Fallback universel pour tous les sous-domaines onrender.com
 if 'https://*.onrender.com' not in CSRF_TRUSTED_ORIGINS:
     CSRF_TRUSTED_ORIGINS.append('https://*.onrender.com')
 
-# ── Applications ───────────────────────────────────────────────
+# ── Applications ─────────────────────────────────────────────────
 INSTALLED_APPS = [
     'django.contrib.admin',
     'django.contrib.auth',
@@ -41,7 +32,6 @@ INSTALLED_APPS = [
     'crispy_forms',
     'crispy_bootstrap5',
     'dashboard',
-    'sync',
 ]
 
 MIDDLEWARE = [
@@ -75,20 +65,30 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'mixx_dashboard_marchand.wsgi.application'
 
-# ── Base de données (Neon PostgreSQL) ─────────────────────────
-_db_url = config('DATABASE_URL', default='').strip()
-if not _db_url:
-    _db_url = f'sqlite:///{BASE_DIR / "db.sqlite3"}'
+# ── Base de donnees : SQL Server FREEMONEY ───────────────────────
+# Local (WiFi Mixx) : SQL_TRUSTED=yes (Windows Auth)
+# Render (cloud)    : SQL_TRUSTED=no  + SQL_USER + SQL_PASSWORD
+_sql_trusted = config('SQL_TRUSTED', default='no').lower() in ('yes', 'true', '1')
+
+_db_options = {
+    'driver': 'ODBC Driver 17 for SQL Server',
+}
+if _sql_trusted:
+    _db_options['trusted_connection'] = 'yes'
 
 DATABASES = {
-    'default': dj_database_url.parse(
-        _db_url,
-        conn_max_age=600,
-        conn_health_checks=True,
-    )
+    'default': {
+        'ENGINE':   'mssql',
+        'NAME':     config('SQL_DATABASE', default='FREEMONEY'),
+        'HOST':     config('SQL_SERVER',   default='10.0.4.9'),
+        'PORT':     config('SQL_PORT',     default='1433'),
+        'USER':     config('SQL_USER',     default='') if not _sql_trusted else '',
+        'PASSWORD': config('SQL_PASSWORD', default='') if not _sql_trusted else '',
+        'OPTIONS':  _db_options,
+    }
 }
 
-# ── Validation mots de passe ───────────────────────────────────
+# ── Validation mots de passe ─────────────────────────────────────
 AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator'},
     {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
@@ -96,42 +96,49 @@ AUTH_PASSWORD_VALIDATORS = [
     {'NAME': 'django.contrib.auth.password_validation.NumericPasswordValidator'},
 ]
 
-# ── Internationalisation ───────────────────────────────────────
+# ── Internationalisation ─────────────────────────────────────────
 LANGUAGE_CODE = 'fr-fr'
 TIME_ZONE     = 'Africa/Abidjan'
 USE_I18N      = True
-USE_TZ        = True
+USE_TZ        = False   # SQL Server n'utilise pas de timezone aware datetimes
 
-# ── Fichiers statiques (WhiteNoise) ───────────────────────────
+# ── Fichiers statiques ───────────────────────────────────────────
 STATIC_URL       = '/static/'
 STATIC_ROOT      = BASE_DIR / 'staticfiles'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 STATICFILES_STORAGE = 'whitenoise.storage.CompressedStaticFilesStorage'
 
-# ── Fichiers media (pull_marchand.csv généré automatiquement) ──
 MEDIA_URL  = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
-# Chemin du CSV (surchargeable via .env pour déploiement)
-PULL_MARCHAND_CSV_PATH = config(
-    'PULL_MARCHAND_CSV_PATH',
-    default=str(BASE_DIR / 'media' / 'pull_data' / 'pull_marchand.csv')
-)
-
-# ── Auth ───────────────────────────────────────────────────────
+# ── Auth ─────────────────────────────────────────────────────────
 DEFAULT_AUTO_FIELD  = 'django.db.models.BigAutoField'
 LOGIN_URL           = '/login/'
 LOGIN_REDIRECT_URL  = '/marchands/'
 LOGOUT_REDIRECT_URL = '/login/'
 
-# ── Crispy Forms ───────────────────────────────────────────────
+# ── Crispy Forms ─────────────────────────────────────────────────
 CRISPY_ALLOWED_TEMPLATE_PACKS = 'bootstrap5'
 CRISPY_TEMPLATE_PACK          = 'bootstrap5'
 
-# ── Silencer les 404 Chrome DevTools ──────────────────────────
+# ── Cache memoire (simple, pas de base necessaire) ───────────────
+CACHES = {
+    'default': {
+        'BACKEND': 'django.core.cache.backends.locmem.LocMemCache',
+    }
+}
+
+# ── KoboToolbox (proxy image uniquement) ────────────────────────
+KOBO_API_TOKEN = config('KOBO_API_TOKEN', default='')
+KOBO_BASE_URL  = config('KOBO_BASE_URL',  default='https://kf.kobotoolbox.org')
+
+# ── Token sync (signal local_sync.py → Render) ───────────────────
+SYNC_SECRET = config('SYNC_SECRET', default='')
+
+# ── Silencer 404 Chrome DevTools ─────────────────────────────────
 IGNORABLE_404_URLS = [re.compile(r'^/\.well-known/')]
 
-# ── Logging ────────────────────────────────────────────────────
+# ── Logging ──────────────────────────────────────────────────────
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -147,26 +154,15 @@ LOGGING = {
             'level': 'DEBUG' if DEBUG else 'INFO',
             'propagate': False,
         },
-        'sync': {
-            'handlers': ['console'],
-            'level': 'DEBUG' if DEBUG else 'INFO',
-            'propagate': False,
-        },
-        # Affiche la stacktrace des 500 dans les logs Render (sinon silence).
         'django.request': {
             'handlers': ['console'],
             'level': 'ERROR',
             'propagate': False,
         },
-        'django.security': {
-            'handlers': ['console'],
-            'level': 'WARNING',
-            'propagate': False,
-        },
     },
 }
 
-# ── Sécurité HTTPS (production uniquement) ────────────────────
+# ── Securite HTTPS (production uniquement) ───────────────────────
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER        = ('HTTP_X_FORWARDED_PROTO', 'https')
     SECURE_SSL_REDIRECT            = True
@@ -174,41 +170,3 @@ if not DEBUG:
     CSRF_COOKIE_SECURE             = True
     SECURE_HSTS_SECONDS            = 31536000
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
-
-# ── KoBoToolbox API ───────────────────────────────────────────
-KOBO_API_TOKEN          = config('KOBO_API_TOKEN',          default='')
-KOBO_BASE_URL           = config('KOBO_BASE_URL',           default='https://kf.kobotoolbox.org')
-KOBO_MARCHAND_ASSET_UID = config('KOBO_MARCHAND_ASSET_UID', default='')
-KOBO_OPENER_ASSET_UID   = config('KOBO_OPENER_ASSET_UID',   default='')
-
-# ── Cache (DatabaseCache → Neon PostgreSQL) ───────────────────
-# Les données KoboToolbox sont mises en cache pour éviter les appels API
-# répétés (10 000+ soumissions = ~90 secondes sans cache).
-# Le cache est invalidé automatiquement après chaque sync (webhook/manuel).
-CACHES = {
-    'default': {
-        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
-        'LOCATION': 'django_cache_table',
-        'TIMEOUT': 60 * 30,  # 30 minutes par défaut
-        'OPTIONS': {
-            'MAX_ENTRIES': 50,
-        }
-    }
-}
-# Durée du cache en secondes (surchargeable via .env)
-KOBO_CACHE_TIMEOUT = config('KOBO_CACHE_TIMEOUT', default=4 * 60 * 60, cast=int)  # 4h
-
-# ── APScheduler (sync automatique de secours toutes les N min) ─
-SCHEDULER_ENABLED          = config('SCHEDULER_ENABLED',          default=False, cast=bool)
-PULL_CSV_SYNC_INTERVAL_MIN = config('PULL_CSV_SYNC_INTERVAL_MIN', default=30,    cast=int)
-
-# ── Endpoint public CSV (token dans l'URL pour sécuriser) ──────
-# URL à mettre dans KoboToolbox Médias : /api/pull-marchand-csv/?token=XXXXX
-# Laisser vide désactive la protection (déconseillé en prod)
-CSV_API_TOKEN = config('CSV_API_TOKEN', default='')
-
-# ── Webhook KoBoToolbox (secret partagé pour valider les appels)
-# Dans KoboToolbox → REST Services → header personnalisé :
-#   Nom    : X-Webhook-Secret
-#   Valeur : (même valeur que KOBO_WEBHOOK_SECRET ci-dessous)
-KOBO_WEBHOOK_SECRET = config('KOBO_WEBHOOK_SECRET', default='')

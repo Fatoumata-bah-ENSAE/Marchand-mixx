@@ -10,5 +10,4 @@ urlpatterns = [
     path('login/',       auth_views.LoginView.as_view(template_name='dashboard/login.html'), name='login'),
     path('favicon.ico',  RedirectView.as_view(url='/static/img/logo_mixx.png', permanent=True)),
     path('',             include('dashboard.urls')),
-    path('sync/',        include('sync.urls')),
 ] + static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)

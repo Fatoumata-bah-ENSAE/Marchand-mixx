@@ -1,11 +1,35 @@
+# Secrets
 .env
+
+# Credentials Google Service Account (ne jamais committer)
+sync_scripts/mixx-import-service-account.json
+sync_scripts/*.json
+
+# Python
 *.pyc
 __pycache__/
+*.pyo
+*.pyd
+
+# Environnement virtuel
 .venv/
+venv/
+env/
+
+# Django
 db.sqlite3
 staticfiles/
-media/pull_data/*.csv
+media/
+
+# Logs sync
+sync_scripts/logs/
+
+# IDE / OS
 .DS_Store
-*.log
-.claude/worktrees/
-acc*_projet.txt
+Thumbs.db
+*.swp
+.idea/
+.vscode/
+
+# Claude Code
+.claude/

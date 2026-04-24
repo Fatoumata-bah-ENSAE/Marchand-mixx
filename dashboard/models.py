@@ -1,71 +1,50 @@
 from django.db import models
 from django.contrib.auth.models import User
+from django.db.models.signals import post_save
+from django.dispatch import receiver
 
 
-class TraitementQR(models.Model):
+class UserProfile(models.Model):
     """
-    Colonnes métier ajoutées manuellement par l'équipe bureau.
-    Jointure avec Kobo via num_marchand (= numero_marchand du formulaire).
+    Extension du modele User Django.
+    can_edit = True  → l'utilisateur peut modifier les DataTables
+    can_edit = False → lecture + export uniquement
     """
-    TRAITEMENT_CHOICES = [
-        ('en_attente', 'En attente'),
-        ('valide',     'Validé'),
-        ('rejete',     'Rejeté'),
-    ]
-
-    STATUT_QR_CHOICES = [
-        ('',                   '—'),
-        ('généré',             'Généré'),
-        ('Aucun QR associé',   'Aucun QR associé'),
-    ]
-
-    num_marchand = models.CharField(
-        max_length=100, unique=True, db_index=True,
-        verbose_name='N° Marchand',
-    )
-    traitement = models.CharField(
-        max_length=20, choices=TRAITEMENT_CHOICES,
-        default='en_attente', verbose_name='Traitement',
-    )
-    raison_rejet = models.TextField(
-        blank=True, default='', verbose_name='Raison du rejet',
-    )
-    statut_qr = models.CharField(
-        max_length=32, choices=STATUT_QR_CHOICES,
-        blank=True, default='', verbose_name='Statut QR',
-    )
-    updated_at = models.DateTimeField(auto_now=True, verbose_name='Dernière mise à jour')
-    updated_by = models.ForeignKey(
-        User, on_delete=models.SET_NULL,
-        null=True, blank=True, verbose_name='Mis à jour par',
-    )
+    user     = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
+    can_edit = models.BooleanField(default=False, verbose_name='Peut modifier les donnees')
 
     class Meta:
-        verbose_name = 'Traitement QR'
-        verbose_name_plural = 'Traitements QR'
-        ordering = ['-updated_at']
+        verbose_name        = 'Profil utilisateur'
+        verbose_name_plural = 'Profils utilisateurs'
 
     def __str__(self):
-        return f"{self.num_marchand} — {self.get_traitement_display()}"
+        return f"{self.user.username} — {'editeur' if self.can_edit else 'lecteur'}"
+
+
+@receiver(post_save, sender=User)
+def create_or_update_profile(sender, instance, created, **kwargs):
+    """Cree automatiquement un UserProfile a la creation d'un User."""
+    if created:
+        UserProfile.objects.get_or_create(user=instance)
+    else:
+        UserProfile.objects.get_or_create(user=instance)
 
 
 class ImpressionQR(models.Model):
     """
-    Suivi journalier des impressions de QR codes (sous-onglet B de qr_creation).
-    Saisie manuelle par l'utilisateur.
+    Suivi journalier des impressions QR — saisie manuelle (sous-onglet B).
+    Table geree par Django ORM dans SQL Server FREEMONEY.
     """
-    date = models.DateField(verbose_name="Date d'impression")
-    nombre = models.PositiveIntegerField(verbose_name='Nombre de QR imprimés')
-    created_at = models.DateTimeField(auto_now_add=True)
-    created_by = models.ForeignKey(
-        User, on_delete=models.SET_NULL,
-        null=True, blank=True, related_name='impressions_qr',
-    )
+    date_impression = models.DateField(verbose_name="Date d'impression")
+    nombre_qr       = models.PositiveIntegerField(verbose_name='Nombre de QR imprimes')
+    cree_par        = models.CharField(max_length=100, blank=True, default='',
+                                       verbose_name='Cree par')
+    created_at      = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        verbose_name = 'Impression QR'
+        verbose_name        = 'Impression QR'
         verbose_name_plural = 'Impressions QR'
-        ordering = ['-date', '-created_at']
+        ordering            = ['-date_impression', '-created_at']
 
     def __str__(self):
-        return f"{self.date.isoformat()} — {self.nombre} QR"
+        return f"{self.date_impression} — {self.nombre_qr} QR"
